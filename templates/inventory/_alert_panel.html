@@ -1,0 +1,47 @@
+{% if low_stock or expiring %}
+    <div class="card border-warning shadow-sm mb-3">
+        <div class="card-header bg-warning-subtle fw-semibold">Inventory alerts</div>
+        <div class="card-body">
+            {% if low_stock %}
+                <h2 class="h6">Low stock: under {{ low_percent }}% of full stock</h2>
+                <ul class="list-group mb-3">
+                    {% for item in low_stock %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span>
+                                <a href="{% url 'item_detail' item.pk %}">{{ item }}</a>:
+                                {{ item.on_hand }} of {{ item.full_stock_quantity }} {{ item.unit }}
+                                {% if not item.on_hand %}<span class="badge text-bg-danger ms-1">Out of stock</span>{% endif %}
+                            </span>
+                            {% if item.open_reorder %}
+                                <span class="badge text-bg-secondary">Reordered {{ item.open_reorder.placed_at|date:"Y-m-d" }}</span>
+                            {% else %}
+                                <a class="btn btn-sm btn-primary" href="{% url 'reorder_create' item.pk %}">Reorder</a>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+
+            {% if expiring %}
+                <h2 class="h6">Expiring within {{ warning_days }} days</h2>
+                <ul class="list-group">
+                    {% for lot in expiring %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span>
+                                <a href="{% url 'item_detail' lot.item.pk %}">{{ lot.item }}</a>
+                                lot {{ lot.lot_number }}: {{ lot.quantity }} {{ lot.item.unit }}, expires {{ lot.expiry_date|date:"Y-m-d" }}
+                            </span>
+                            {% if lot.days_left < 0 %}
+                                <span class="badge text-bg-danger">Expired</span>
+                            {% elif lot.days_left == 0 %}
+                                <span class="badge text-bg-warning">Expires today</span>
+                            {% else %}
+                                <span class="badge text-bg-warning">{{ lot.days_left }} day{{ lot.days_left|pluralize }} left</span>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+        </div>
+    </div>
+{% endif %}
