@@ -3,7 +3,7 @@ from django.utils import timezone
 
 from lab.forms import add_bootstrap_classes
 
-from .models import StockLot, SupplyItem
+from .models import Reorder, StockLot, SupplyItem
 
 # Browser date picker; format must be YYYY-MM-DD for it to show the saved value.
 DATE_WIDGET = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
@@ -14,12 +14,26 @@ class SupplyItemForm(forms.ModelForm):
 
     class Meta:
         model = SupplyItem
-        fields = ["name", "unit"]
-        help_texts = {"unit": "What one unit of stock is, e.g. tubes or tests."}
+        fields = ["name", "unit", "kind", "full_stock_quantity"]
+        help_texts = {
+            "unit": "What one unit of stock is, e.g. tubes or tests.",
+            "full_stock_quantity": "Units on a full shelf. Under 20% of this shows a low-stock alert. Leave empty for no alert.",
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         add_bootstrap_classes(self)
+        self.fields["kind"].required = False
+        self.fields["full_stock_quantity"].widget.attrs["min"] = 1
+
+    def clean_kind(self):
+        return self.cleaned_data["kind"] or SupplyItem.Kind.CONSUMABLE
+
+    def clean_full_stock_quantity(self):
+        full = self.cleaned_data["full_stock_quantity"]
+        if full is not None and full < 1:
+            raise forms.ValidationError("Full stock must be at least 1, or left empty.")
+        return full
 
     def clean_name(self):
         # Checked here because the form leaves out is_active, so Django skips the model's unique constraint.
@@ -107,3 +121,23 @@ class UseStockForm(forms.Form):
 
     def clean_note(self):
         return self.cleaned_data["note"].strip()
+
+
+class ReorderForm(forms.ModelForm):
+    """Place a reorder. The view sets the item and user."""
+
+    class Meta:
+        model = Reorder
+        fields = ["quantity"]
+        labels = {"quantity": "Units to order"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        add_bootstrap_classes(self)
+        self.fields["quantity"].widget.attrs["min"] = 1
+
+    def clean_quantity(self):
+        quantity = self.cleaned_data["quantity"]
+        if quantity < 1:
+            raise forms.ValidationError("Order at least 1 unit.")
+        return quantity

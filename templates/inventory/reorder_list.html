@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}Reorders | CLMS{% endblock %}
+
+{% block content %}
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h1 class="h3 m-0">Reorders</h1>
+        <a href="{% url 'item_list' %}">&lsaquo; All inventory</a>
+    </div>
+
+    <h2 class="h5">Waiting on delivery</h2>
+    <div class="card shadow-sm mb-4">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Item</th>
+                        <th class="text-end">Ordered</th>
+                        <th>Placed</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for reorder in open_reorders %}
+                        <tr>
+                            <td><a href="{% url 'item_detail' reorder.item.pk %}">{{ reorder.item }}</a></td>
+                            <td class="text-end">{{ reorder.quantity }} {{ reorder.item.unit }}</td>
+                            <td>
+                                {{ reorder.placed_at|date:"Y-m-d" }}
+                                &middot; {{ reorder.placed_by.get_full_name|default:reorder.placed_by.username }}
+                            </td>
+                            <td class="text-end">
+                                <a class="btn btn-sm btn-primary" href="{% url 'reorder_receive' reorder.pk %}">Mark received</a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-4">No open reorders.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <h2 class="h5">Recently received</h2>
+    <div class="card shadow-sm">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Item</th>
+                        <th class="text-end">Ordered</th>
+                        <th>Lot</th>
+                        <th>Received</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for reorder in received_reorders %}
+                        <tr>
+                            <td>{{ reorder.item }}</td>
+                            <td class="text-end">{{ reorder.quantity }} {{ reorder.item.unit }}</td>
+                            <td>{{ reorder.lot.lot_number }} ({{ reorder.lot.quantity }} left)</td>
+                            <td>
+                                {{ reorder.lot.received_at|date:"Y-m-d" }}
+                                &middot; {{ reorder.lot.received_by.get_full_name|default:reorder.lot.received_by.username }}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-4">Nothing received from a reorder yet.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endblock %}
