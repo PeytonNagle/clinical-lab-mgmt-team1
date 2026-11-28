@@ -11,7 +11,8 @@ from core.models import ActivityLog, STAFF_ROLES, User
 from lab.importer import import_results
 from lab.tests import bmp_lines, cbc_lines, make_order
 
-from .models import StockLot, SupplyItem, TestSupply
+from .models import Reorder, StockLot, SupplyItem, TestSupply
+from .alerts import expiring_lots, low_stock_items
 from .stock import on_hand, use_supplies, check_supplies
 
 TODAY = timezone.localdate()
@@ -454,3 +455,221 @@ class RecordUsageTests(TestCase):
         self.item.deactivate()
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.client.post(self.url, {"units_used": "1"}).status_code, 404)
+
+
+# SXFT-24: low-stock and expiry alerts, and reorders.
+
+def alert_user(username, role=User.Role.LAB_MANAGER):
+    return User.objects.create_user(username=username, role=role, must_change_password=False)
+
+
+def alert_item(name="Urine cup", full=100, kind=SupplyItem.Kind.CONSUMABLE):
+    return SupplyItem.objects.create(name=name, unit="cups", kind=kind, full_stock_quantity=full)
+
+
+def alert_lot(item, quantity, days_left=90, lot_number="LOT-1"):
+    return StockLot.objects.create(
+        item=item, lot_number=lot_number, quantity=quantity,
+        expiry_date=TODAY + timedelta(days=days_left),
+        received_by=User.objects.filter(role=User.Role.LAB_MANAGER).first() or alert_user("receiver"),
+    )
+
+
+class SupplyItemKindAndFullStockTests(TestCase):
+    """SXFT-94"""
+
+    def setUp(self):
+        self.manager = alert_user("manager")
+        self.client.force_login(self.manager)
+
+    def test_seeded_items_get_kind_and_full_stock(self):
+        tips = SupplyItem.objects.get(name="Pipette tips", is_active=True)
+        cartridge = SupplyItem.objects.get(name="BMP reagent cartridge", is_active=True)
+        self.assertEqual((tips.kind, tips.full_stock_quantity), (SupplyItem.Kind.CONSUMABLE, 1000))
+        self.assertEqual((cartridge.kind, cartridge.full_stock_quantity), (SupplyItem.Kind.REAGENT, 100))
+
+    def test_create_item_with_kind_and_full_stock(self):
+        self.client.post(
+            reverse("item_create"),
+            {"name": "Strep A kit", "unit": "tests", "kind": "test_kit", "full_stock_quantity": 50},
+        )
+        item = SupplyItem.objects.get(name="Strep A kit")
+        self.assertEqual((item.kind, item.full_stock_quantity), (SupplyItem.Kind.TEST_KIT, 50))
+
+    def test_kind_and_full_stock_are_optional(self):
+        self.client.post(reverse("item_create"), {"name": "Gauze", "unit": "pads"})
+        item = SupplyItem.objects.get(name="Gauze")
+        self.assertEqual((item.kind, item.full_stock_quantity), (SupplyItem.Kind.CONSUMABLE, None))
+
+    def test_full_stock_must_be_at_least_one(self):
+        response = self.client.post(
+            reverse("item_create"), {"name": "Gauze", "unit": "pads", "full_stock_quantity": 0}
+        )
+        self.assertIn("full_stock_quantity", response.context["form"].errors)
+
+
+class LowStockTests(TestCase):
+    """SXFT-102"""
+
+    def setUp(self):
+        SupplyItem.objects.update(full_stock_quantity=None)
+        self.item = alert_item(full=100)
+
+    def low_names(self):
+        return [item.name for item in low_stock_items()]
+
+    def test_under_20_percent_is_low(self):
+        alert_lot(self.item, 19)
+        self.assertEqual(self.low_names(), ["Urine cup"])
+        self.assertEqual(low_stock_items()[0].on_hand, 19)
+
+    def test_exactly_20_percent_is_not_low(self):
+        alert_lot(self.item, 20)
+        self.assertEqual(self.low_names(), [])
+
+    def test_no_stock_at_all_is_low(self):
+        self.assertEqual(self.low_names(), ["Urine cup"])
+
+    def test_expired_lots_do_not_count(self):
+        alert_lot(self.item, 10, lot_number="GOOD")
+        alert_lot(self.item, 90, days_left=-1, lot_number="OLD")
+        self.assertEqual(self.low_names(), ["Urine cup"])
+
+    def test_item_without_full_stock_is_skipped(self):
+        self.item.full_stock_quantity = None
+        self.item.save()
+        self.assertEqual(self.low_names(), [])
+
+    def test_removed_item_is_skipped(self):
+        self.item.deactivate()
+        self.assertEqual(self.low_names(), [])
+
+
+class ExpiringLotTests(TestCase):
+    """SXFT-102"""
+
+    def setUp(self):
+        self.item = alert_item()
+
+    def test_within_30_days_is_included_and_31_is_not(self):
+        alert_lot(self.item, 5, days_left=30, lot_number="SOON")
+        alert_lot(self.item, 5, days_left=31, lot_number="LATER")
+        self.assertEqual([lot.lot_number for lot in expiring_lots()], ["SOON"])
+        self.assertEqual(expiring_lots()[0].days_left, 30)
+
+    def test_expired_lot_with_units_is_included(self):
+        alert_lot(self.item, 5, days_left=-3, lot_number="OLD")
+        self.assertEqual(expiring_lots()[0].days_left, -3)
+
+    def test_empty_lot_is_skipped(self):
+        alert_lot(self.item, 0, days_left=5)
+        self.assertEqual(expiring_lots(), [])
+
+
+class AlertPanelTests(TestCase):
+    """SXFT-103"""
+
+    def setUp(self):
+        self.client.force_login(alert_user("manager"))
+        SupplyItem.objects.update(full_stock_quantity=None)
+
+    def test_panel_shows_low_item_and_expiring_lot(self):
+        item = alert_item(full=100)
+        alert_lot(item, 5, days_left=10, lot_number="CUP-9")
+        response = self.client.get(reverse("item_list"))
+        self.assertContains(response, "Inventory alerts")
+        self.assertContains(response, "5 of 100 cups")
+        self.assertContains(response, "lot CUP-9")
+        self.assertContains(response, "10 days left")
+        self.assertContains(response, reverse("reorder_create", args=[item.pk]))
+
+    def test_no_panel_when_nothing_to_alert(self):
+        alert_lot(alert_item(full=100), 100)
+        self.assertNotContains(self.client.get(reverse("item_list")), "Inventory alerts")
+
+    def test_item_with_open_reorder_shows_reordered(self):
+        item = alert_item(full=100)
+        Reorder.objects.create(item=item, quantity=50, placed_by=alert_user("other"))
+        response = self.client.get(reverse("item_list"))
+        self.assertContains(response, "Reordered")
+        self.assertNotContains(response, reverse("reorder_create", args=[item.pk]))
+
+
+class ReorderTests(TestCase):
+    """SXFT-105"""
+
+    def setUp(self):
+        self.manager = alert_user("manager")
+        self.client.force_login(self.manager)
+        self.item = alert_item(full=100)
+        alert_lot(self.item, 10, lot_number="OLD-1")
+
+    def place(self, quantity=90):
+        self.client.post(reverse("reorder_create", args=[self.item.pk]), {"quantity": quantity})
+        return Reorder.objects.get(item=self.item)
+
+    def test_form_suggests_refilling_to_full_stock(self):
+        response = self.client.get(reverse("reorder_create", args=[self.item.pk]))
+        self.assertEqual(response.context["form"].initial["quantity"], 90)
+
+    def test_place_reorder(self):
+        response = self.client.post(reverse("reorder_create", args=[self.item.pk]), {"quantity": 90})
+        self.assertRedirects(response, reverse("reorder_list"))
+        reorder = Reorder.objects.get(item=self.item)
+        self.assertEqual((reorder.quantity, reorder.placed_by, reorder.is_open), (90, self.manager, True))
+        self.assertEqual(ActivityLog.objects.get(action="reorder_placed").details, "Urine cup: 90 cups")
+
+    def test_reorder_needs_at_least_one_unit(self):
+        response = self.client.post(reverse("reorder_create", args=[self.item.pk]), {"quantity": 0})
+        self.assertIn("quantity", response.context["form"].errors)
+        self.assertFalse(Reorder.objects.exists())
+
+    def test_receive_adds_a_lot_and_closes_the_reorder(self):
+        reorder = self.place()
+        response = self.client.post(
+            reverse("reorder_receive", args=[reorder.pk]),
+            {"lot_number": "new-2", "quantity": 90, "expiry_date": TODAY + timedelta(days=200)},
+        )
+        self.assertRedirects(response, reverse("item_detail", args=[self.item.pk]))
+        reorder.refresh_from_db()
+        self.assertFalse(reorder.is_open)
+        self.assertEqual((reorder.lot.lot_number, reorder.lot.received_by), ("NEW-2", self.manager))
+        self.assertEqual(on_hand(self.item), 100)
+        self.assertNotIn(self.item, low_stock_items())
+        self.assertTrue(ActivityLog.objects.filter(action="stock_received").exists())
+        self.assertTrue(ActivityLog.objects.filter(action="reorder_received").exists())
+
+    def test_cannot_receive_the_same_reorder_twice(self):
+        reorder = self.place()
+        data = {"lot_number": "NEW-2", "quantity": 90, "expiry_date": TODAY + timedelta(days=200)}
+        self.client.post(reverse("reorder_receive", args=[reorder.pk]), data)
+        response = self.client.post(reverse("reorder_receive", args=[reorder.pk]), data)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.item.lots.count(), 2)
+
+    def test_receive_rejects_an_expired_delivery(self):
+        reorder = self.place()
+        response = self.client.post(
+            reverse("reorder_receive", args=[reorder.pk]),
+            {"lot_number": "NEW-2", "quantity": 90, "expiry_date": TODAY - timedelta(days=1)},
+        )
+        self.assertEqual(response.status_code, 200)
+        reorder.refresh_from_db()
+        self.assertTrue(reorder.is_open)
+
+    def test_reorder_list_shows_open_and_received(self):
+        self.place()
+        response = self.client.get(reverse("reorder_list"))
+        self.assertContains(response, "Mark received")
+        self.assertContains(response, "90 cups")
+
+    def test_only_the_lab_manager_can_reorder(self):
+        reorder = self.place()
+        self.client.force_login(alert_user("tech", role=User.Role.TECHNICIAN))
+        for url in (
+            reverse("reorder_create", args=[self.item.pk]),
+            reverse("reorder_list"),
+            reverse("reorder_receive", args=[reorder.pk]),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
