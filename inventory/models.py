@@ -7,6 +7,11 @@ from django.db.models.functions import Lower
 class SupplyItem(models.Model):
     """Something the lab keeps in stock, such as a tube type or a reagent. Its stock is the sum of its lots."""
 
+    class Kind(models.TextChoices):
+        REAGENT = "reagent", "Reagent"
+        TEST_KIT = "test_kit", "Test kit"
+        CONSUMABLE = "consumable", "Consumable"
+
     # What the item is called on the supply list, e.g. "EDTA tube (lavender top)".
     name = models.CharField(max_length=100)
 
@@ -15,6 +20,11 @@ class SupplyItem(models.Model):
 
     # "Soft delete" flag: removing an item hides it but keeps its lots, the way patients are removed.
     is_active = models.BooleanField(default=True)
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.CONSUMABLE)
+
+    # Used for the 20% low-stock alert. Empty means no alert.
+    full_stock_quantity = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -89,3 +99,34 @@ class TestSupply(models.Model):
 
     def __str__(self):
         return f"{self.test_type.code} uses {self.quantity} {self.item.unit} of {self.item}"
+
+
+class Reorder(models.Model):
+    """A reorder for a low item. Receiving it adds a stock lot."""
+
+    item = models.ForeignKey(SupplyItem, on_delete=models.PROTECT, related_name="reorders")
+
+    quantity = models.PositiveIntegerField()
+
+    placed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="placed_reorders"
+    )
+    placed_at = models.DateTimeField(auto_now_add=True)
+
+    # Empty until received.
+    lot = models.OneToOneField(
+        StockLot, null=True, blank=True, on_delete=models.PROTECT, related_name="reorder"
+    )
+
+    class Meta:
+        ordering = ["-placed_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gte=1), name="reorder_quantity_at_least_1"),
+        ]
+
+    def __str__(self):
+        return f"Reorder of {self.quantity} {self.item.unit} of {self.item}"
+
+    @property
+    def is_open(self):
+        return self.lot_id is None
