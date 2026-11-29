@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block title %}Check out order #{{ order.pk }} | CLMS{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 mb-3">Check out order #{{ order.pk }}</h1>
+
+                <dl class="row mb-4">
+                    <dt class="col-sm-4">Patient</dt>
+                    <dd class="col-sm-8">
+                        {{ order.patient }}
+                        {% if not order.patient.is_active %}<span class="badge text-bg-secondary">Removed</span>{% endif %}
+                    </dd>
+                    <dt class="col-sm-4">Tests</dt>
+                    <dd class="col-sm-8">
+                        {% for test in order.tests.all %}{{ test.code }} {{ test.name }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
+                    </dd>
+                    <dt class="col-sm-4">Insurance</dt>
+                    <dd class="col-sm-8">{{ order.insurance_provider }} &middot; {{ order.insurance_policy_number }}</dd>
+                </dl>
+
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    <div class="mb-3">
+                        <label class="form-label" for="{{ form.amount.id_for_label }}">{{ form.amount.label }}</label>
+                        {{ form.amount }}
+                        {% for error in form.amount.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+                    </div>
+                    <fieldset class="mb-3">
+                        <legend class="form-label fs-6">Payment type</legend>
+                        {% for choice in form.payment_type %}
+                            <div class="form-check form-check-inline">
+                                {{ choice.tag }}
+                                <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                            </div>
+                        {% endfor %}
+                        {% for error in form.payment_type.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+                    </fieldset>
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary">Take payment</button>
+                        <a class="btn btn-outline-secondary" href="{% url 'order_detail' order.pk %}">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

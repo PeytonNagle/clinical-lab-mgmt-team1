@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Receipt #{{ purchase.pk }} | CLMS{% endblock %}
+
+{% block head %}
+<style>
+    .receipt { max-width: 34rem; background: #fff; color: #000; }
+    .signature-line { border-bottom: 1px solid #000; height: 2.5rem; }
+    @media print {
+        /* Only the receipt prints: hide the navbar, the footer and the buttons. */
+        nav, footer, .no-print { display: none !important; }
+        /* base.html gives body Bootstrap's bg-body-tertiary (gray, !important); override it for paper. */
+        body.bg-body-tertiary { background: #fff !important; }
+        .receipt { box-shadow: none !important; border: none !important; max-width: none; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="no-print d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h3 m-0">Receipt #{{ purchase.pk }}</h1>
+    <div class="d-flex gap-2">
+        <a href="{% url 'order_detail' order.pk %}">&lsaquo; Order #{{ order.pk }}</a>
+        <button type="button" class="btn btn-primary" onclick="window.print()">Print</button>
+    </div>
+</div>
+
+<div class="receipt card shadow-sm mx-auto">
+    <div class="card-body p-4">
+        <div class="text-center mb-3">
+            {% if lab %}
+                <div class="fs-5 fw-semibold">{{ lab.name }}</div>
+                <div>{{ lab.address|linebreaksbr }}</div>
+                <div>Phone: {{ lab.phone }}</div>
+            {% else %}
+                <div class="fs-5 fw-semibold">Clinical Laboratory</div>
+                <div class="text-muted no-print">Lab details aren't set yet. A lab manager can add them under Lab info.</div>
+            {% endif %}
+        </div>
+
+        <dl class="row mb-3">
+            <dt class="col-5">Receipt #</dt><dd class="col-7">{{ purchase.pk }}</dd>
+            <dt class="col-5">Date</dt><dd class="col-7">{{ purchase.created_at|date:"M j, Y, g:i a" }}</dd>
+            <dt class="col-5">Cashier</dt><dd class="col-7">{{ purchase.cashier.get_full_name|default:purchase.cashier.username }}</dd>
+            <dt class="col-5">Patient</dt><dd class="col-7">{{ order.patient }}</dd>
+            <dt class="col-5">Order #</dt><dd class="col-7">{{ order.pk }}</dd>
+        </dl>
+
+        <table class="table table-sm mb-3">
+            <thead><tr><th>Test</th><th>Code</th></tr></thead>
+            <tbody>
+                {% for test in order.tests.all %}
+                    <tr><td>{{ test.name }}</td><td>{{ test.code }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        <dl class="row mb-4">
+            <dt class="col-5">Payment type</dt><dd class="col-7">{{ purchase.get_payment_type_display }}</dd>
+            <dt class="col-5 fs-5">Total paid</dt><dd class="col-7 fs-5 fw-semibold">${{ purchase.amount }}</dd>
+        </dl>
+
+        <div class="signature-line"></div>
+        <div class="small mt-1">Patient signature</div>
+    </div>
+</div>
+{% endblock %}

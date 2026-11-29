@@ -316,7 +316,7 @@ class OrderViewTests(TestCase):
         self.client.post(reverse("order_create"), self.form_data(patient))
         order = TestOrder.objects.get()
         entry = ActivityLog.objects.get(action="order_created")
-        self.assertEqual(ActivityLog.objects.count(), 1)
+        self.assertEqual(ActivityLog.objects.exclude(action="logged_in").count(), 1)
         self.assertEqual((entry.user, entry.patient), (self.staff, patient))
         self.assertIn(f"Order #{order.pk}", entry.details)
         self.assertIn("BMP", entry.details)
@@ -325,7 +325,7 @@ class OrderViewTests(TestCase):
     def test_invalid_order_is_not_logged(self):
         patient = self.add_patient()
         self.client.post(reverse("order_create"), {**self.form_data(patient), "tests": []})
-        self.assertFalse(ActivityLog.objects.exists())
+        self.assertFalse(ActivityLog.objects.exclude(action="logged_in").exists())
 
     def test_each_required_field_is_enforced_and_nothing_is_saved(self):
         patient = self.add_patient()
@@ -925,7 +925,7 @@ class ResultUploadViewTests(TestCase):
         # Two complete panels (one per order) and one line that can't be read.
         self.upload(bmp_lines(bmp_order.pk) + cbc_lines(cbc_order.pk) + "not a result line\n", name="day1.txt")
 
-        self.assertEqual(ActivityLog.objects.filter(user=tech).count(), 4)
+        self.assertEqual(ActivityLog.objects.filter(user=tech).exclude(action="logged_in").count(), 4)
         summary = ActivityLog.objects.get(action="results_imported")
         self.assertIsNone(summary.patient)
         self.assertEqual(summary.details, "day1.txt: 2 saved, 1 rejected")

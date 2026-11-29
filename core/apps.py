@@ -6,4 +6,4 @@ class CoreConfig(AppConfig):
     name = 'core'
 
     def ready(self):
-        from . import signals  # noqa: F401  connects the lockout receiver
+        from . import signals  # noqa: F401  connects the lockout, login and logout receivers
