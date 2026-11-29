@@ -1,5 +1,6 @@
 from axes.helpers import get_failure_limit
 from axes.signals import user_locked_out
+from django.contrib.auth.signals import user_logged_in, user_logged_out
 from django.dispatch import receiver
 
 from .models import User
@@ -21,3 +22,16 @@ def report_lockout(sender, request, username, **kwargs):
         f"The account {username} was locked after {limit} failed sign-in attempts in a row.\n"
         "A lab manager must unlock it before it can sign in again.",
     )
+
+
+@receiver(user_logged_in)
+def log_login(sender, request, user, **kwargs):
+    """Spec 6.5.1: every sign-in goes in the activity log."""
+    log_event(user, "logged_in")
+
+
+@receiver(user_logged_out)
+def log_logout(sender, request, user, **kwargs):
+    # user is None when the session had already expired, so there is no one to log.
+    if user is not None:
+        log_event(user, "logged_out")

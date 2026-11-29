@@ -8,7 +8,17 @@
             Order #{{ order.pk }}
             <span class="badge text-bg-{% if order.status == 'completed' %}success{% else %}warning{% endif %} fs-6 align-middle">{{ order.get_status_display }}</span>
         </h1>
-        <a href="{% url 'order_list' %}">&lsaquo; All orders</a>
+        <div class="d-flex gap-3 align-items-center">
+            {# A missing purchase reads as empty here: Django templates treat DoesNotExist as a blank value. #}
+            {% if order.purchase %}
+                {% if user.role == "cashier" or user.role == "lab_manager" %}
+                    <a class="btn btn-outline-secondary" href="{% url 'receipt' order.purchase.pk %}">Receipt #{{ order.purchase.pk }}</a>
+                {% endif %}
+            {% elif user.role == "cashier" %}
+                <a class="btn btn-primary" href="{% url 'checkout' order.pk %}">Check out</a>
+            {% endif %}
+            <a href="{% url 'order_list' %}">&lsaquo; All orders</a>
+        </div>
     </div>
 
     <div class="row g-3">

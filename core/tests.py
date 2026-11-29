@@ -341,6 +341,40 @@ class ActivityLogTests(TestCase):
         self.assertEqual(list(ActivityLog.objects.all()), [new, old])
 
 
+class LoginLogoutLogTests(TestCase):
+    """SXFT-107 K1: spec 6.5.1, sign-ins and sign-outs go in the activity log."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="tech1", password="s3cret-pass", role=User.Role.TECHNICIAN, must_change_password=False
+        )
+
+    def login(self, password="s3cret-pass"):
+        return self.client.post(reverse("login"), {"username": "tech1", "password": password})
+
+    def test_login_is_logged(self):
+        self.login()
+        entry = ActivityLog.objects.get(action="logged_in")
+        self.assertEqual(entry.user, self.user)
+        self.assertIsNone(entry.patient)
+
+    def test_logout_is_logged(self):
+        self.login()
+        self.client.post(reverse("logout"))
+        self.assertEqual(
+            list(ActivityLog.objects.order_by("pk").values_list("action", "user")),
+            [("logged_in", self.user.pk), ("logged_out", self.user.pk)],
+        )
+
+    def test_failed_login_is_not_logged_as_a_login(self):
+        self.login(password="wrong")
+        self.assertFalse(ActivityLog.objects.filter(action="logged_in").exists())
+
+    def test_logout_without_a_session_logs_nothing(self):
+        self.client.post(reverse("logout"))
+        self.assertFalse(ActivityLog.objects.exists())
+
+
 class LabInfoTests(TestCase):
     """SXFT-16: the lab manager stores the lab's name, address and hours; every page shows them."""
 

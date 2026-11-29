@@ -117,6 +117,8 @@ Every page requires login except the login page.
 | `/orders/`         | Order list, newest first, 25 per page; any staff role. Also linked in the navbar |
 | `/orders/new/`     | Place a test order, with insurance filled in from the patient (any staff role) |
 | `/orders/<id>/`    | Order detail: patient, physician, insurance and tests                |
+| `/orders/<id>/checkout/` | Take payment for an order: amount and cash, debit or credit (cashier). **Check out** button on the order page |
+| `/receipts/<id>/`  | Printable receipt with lab info and a signature line (cashier, lab manager) |
 | `/lab/collect/` | Collect samples (collector, lab manager). Also in the navbar |
 | `/samples/<id>/label/` | Tube label with barcode (collector prints once; lab manager reprints) |
 | `/lab/collect/samples/<id>/supplies/` | Run test supply check (collector runs, lab manager views) |
