@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -78,6 +79,11 @@ class LabInfo(models.Model):
     address = models.TextField()
     phone = models.CharField(max_length=20)
     hours = models.CharField(max_length=200, help_text="For example: Mon–Fri 7am–5pm, Sat 8am–noon")
+    low_stock_percent = models.PositiveSmallIntegerField(
+        default=20,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="An item is low when its usable stock is under this percent of its full stock.",
+    )
 
     class Meta:
         verbose_name = "lab info"

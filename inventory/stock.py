@@ -6,7 +6,14 @@ from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .models import StockLot, SupplyItem, TestSupply
+from .models import StockLot, StockMovement, SupplyItem, TestSupply
+
+
+def record_movement(kind, item, change, lot=None, user=None, note=""):
+    """Add one row to the stock ledger the inventory report reads."""
+    if not getattr(user, "is_authenticated", False):
+        user = None
+    return StockMovement.objects.create(kind=kind, item=item, change=change, lot=lot, user=user, note=note)
 
 
 def usable(today=None):
@@ -32,6 +39,8 @@ def use_supplies(test_code):
             taken = min(lot.quantity, remaining)
             lot.quantity -= taken
             lot.save(update_fields=["quantity"])
+            if taken:
+                record_movement(StockMovement.Kind.USED, need.item, -taken, lot=lot)
             remaining -= taken
             if remaining == 0:
                 break

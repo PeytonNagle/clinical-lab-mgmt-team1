@@ -133,6 +133,7 @@ Every page requires login except the login page.
 | `/inventory/lots/<id>/edit/` | Correct a lot after a stock count (lab manager)            |
 | `/reports/`       | Reports your role can open (lab manager). Also linked in the navbar |
 | `/reports/financial/` | Purchases in a date range with totals by payment type (lab manager) |
+| `/reports/inventory/` | Stock levels today, plus units received, used, adjusted and removed in a date range (lab manager) |
 | `/admin/`          | Django admin. Opens for users with `is_staff`; editing needs a superuser |
 
 ## Barcodes and labels

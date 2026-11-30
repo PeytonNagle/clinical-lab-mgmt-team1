@@ -7,8 +7,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from core.utils import log_event
 
 from .forms import ReceiveLotForm, ReorderForm
-from .models import Reorder, SupplyItem
-from .stock import on_hand
+from .models import Reorder, StockMovement, SupplyItem
+from .stock import on_hand, record_movement
 from .views import manager_only
 
 
@@ -60,6 +60,7 @@ def reorder_receive(request, pk):
             lot.item = item
             lot.received_by = request.user
             lot.save()
+            record_movement(StockMovement.Kind.RECEIVED, item, lot.quantity, lot=lot, user=request.user)
             reorder.lot = lot
             reorder.save(update_fields=["lot"])
             log_event(
