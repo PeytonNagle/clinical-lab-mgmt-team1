@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} | CLMS{% endblock %}
+
+{% block head %}
+<style>
+    @media print {
+        nav, footer, .no-print { display: none !important; }
+        body.bg-body-tertiary { background: #fff !important; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+        <div class="text-muted">{{ lab_info.name|default:"Clinical Laboratory" }}</div>
+        <h1 class="h3 m-0">{{ title }}</h1>
+    </div>
+    <div class="no-print d-flex gap-2 align-items-center">
+        <a href="{% url 'report_index' %}">&lsaquo; Reports</a>
+        <button type="button" class="btn btn-outline-primary" onclick="window.print()">Print</button>
+    </div>
+</div>
+
+<form method="get" class="no-print row g-2 align-items-end mb-3" novalidate>
+    {% for field in form %}
+        <div class="col-auto">
+            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+        </div>
+    {% endfor %}
+    <div class="col-auto"><button type="submit" class="btn btn-primary">Run report</button></div>
+    {% for error in form.non_field_errors %}<div class="col-12 invalid-feedback d-block">{{ error }}</div>{% endfor %}
+</form>
+
+{% if form.is_valid %}
+    <p class="text-muted">Showing {{ form.cleaned_data.start|date:"M j, Y" }} &ndash; {{ form.cleaned_data.end|date:"M j, Y" }}</p>
+    {% block report %}{% endblock %}
+{% endif %}
+{% endblock %}

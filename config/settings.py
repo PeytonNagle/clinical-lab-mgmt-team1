@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     'lab',
     'inventory',
     'billing',
+    'reports',
     'axes',
 ]
 

@@ -78,10 +78,11 @@ Sending real email later only means pointing these settings at a real mail serve
 
 | Folder         | What goes in                                                                        | When                           |
 | -------------- | ----------------------------------------------------------------------------------- | ------------------------------ |
-| `core/`        | User model with roles, login and passwords, activity log, `role_required`, reports  | MVP 1 (login), MVP 2 (reports) |
+| `core/`        | User model with roles, login and passwords, activity log, `role_required`           | MVP 1                          |
 | `lab/`         | Patients, physicians, test orders, samples, barcodes, results, `importer.py`        | MVP 1                          |
 | `inventory/`   | Supply items, stock lots with expiry, what each test uses, `stock.py`               | MVP 2                          |
 | `billing/`     | Purchases, payment types, receipts                                                  | MVP 2                          |
+| `reports/`     | Date-range reports: financial, inventory, operational                               | MVP 2                          |
 | `templates/`   | HTML pages: `base.html` + one subfolder per app                                     | Every story                    |
 | `config/`      | `settings.py` and `urls.py` (small edits only)                                      | When adding an app or URL      |
 | `sample_data/` | Fake machine result `.txt` files                                                    | MVP 1                          |
@@ -130,6 +131,8 @@ Every page requires login except the login page.
 | `/inventory/<id>/` | One item's lots, soonest expiry first, and which tests use it. Edit, remove and receive from here |
 | `/inventory/<id>/receive/` | Receive a delivery: lot number, quantity and expiry (lab manager) |
 | `/inventory/lots/<id>/edit/` | Correct a lot after a stock count (lab manager)            |
+| `/reports/`       | Reports your role can open (lab manager). Also linked in the navbar |
+| `/reports/financial/` | Purchases in a date range with totals by payment type (lab manager) |
 | `/admin/`          | Django admin. Opens for users with `is_staff`; editing needs a superuser |
 
 ## Barcodes and labels

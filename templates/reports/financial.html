@@ -1,0 +1,40 @@
+{% extends "reports/base_report.html" %}
+
+{% block report %}
+<h2 class="h5">Summary by payment type</h2>
+<table class="table table-sm w-auto mb-4">
+    <thead><tr><th>Payment type</th><th class="text-end">Purchases</th><th class="text-end">Total</th></tr></thead>
+    <tbody>
+        {% for label, count, total in summary %}
+            <tr><td>{{ label }}</td><td class="text-end">{{ count }}</td><td class="text-end">${{ total|floatformat:"2g" }}</td></tr>
+        {% endfor %}
+    </tbody>
+    <tfoot class="fw-semibold">
+        <tr><td>Grand total</td><td class="text-end">{{ grand.count }}</td><td class="text-end">${{ grand.total|default:0|floatformat:"2g" }}</td></tr>
+    </tfoot>
+</table>
+
+<h2 class="h5">Purchases</h2>
+{% if purchases %}
+    <table class="table table-sm table-striped">
+        <thead>
+            <tr><th>Receipt #</th><th>Date/time</th><th>Order #</th><th>Patient</th><th>Payment</th><th class="text-end">Amount</th><th>Cashier</th></tr>
+        </thead>
+        <tbody>
+            {% for purchase in purchases %}
+                <tr>
+                    <td><a href="{% url 'receipt' purchase.pk %}">{{ purchase.pk }}</a></td>
+                    <td>{{ purchase.created_at|date:"Y-m-d H:i" }}</td>
+                    <td>{{ purchase.order_id }}</td>
+                    <td>{{ purchase.order.patient }}</td>
+                    <td>{{ purchase.get_payment_type_display }}</td>
+                    <td class="text-end">${{ purchase.amount|floatformat:"2g" }}</td>
+                    <td>{{ purchase.cashier.get_full_name|default:purchase.cashier.username }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p class="text-muted">No purchases in this date range.</p>
+{% endif %}
+{% endblock %}

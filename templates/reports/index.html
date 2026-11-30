@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Reports | CLMS{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Reports</h1>
+<div class="list-group">
+    {% for title, url, blurb in reports %}
+        <a class="list-group-item list-group-item-action" href="{% url url %}">
+            <div class="fw-semibold">{{ title }}</div>
+            <div class="small text-muted">{{ blurb }}</div>
+        </a>
+    {% endfor %}
+</div>
+{% endblock %}
