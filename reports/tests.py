@@ -64,6 +64,23 @@ class FinancialReportTests(TestCase):
                 self.assertEqual(self.client.get(reverse("report_index")).status_code, 403)
 
 
+class RemovalLedgerTests(TestCase):
+    """SXFT-124 L2: a removal records the usable units it retired, once."""
+
+    def test_removal_counts_only_usable_units_and_is_recorded_once(self):
+        manager = make_user(User.Role.LAB_MANAGER)
+        self.client.force_login(manager)
+        cups = SupplyItem.objects.create(name="Urine cup", unit="cups")
+        for number, quantity, expiry in (("OK", 5, date(2099, 1, 1)), ("OLD", 4, date(2000, 1, 1))):
+            StockLot.objects.create(item=cups, lot_number=number, quantity=quantity, expiry_date=expiry, received_by=manager)
+        url = reverse("item_remove", args=[cups.pk])
+
+        self.client.post(url, {"reason": "Discontinued"})
+        self.assertEqual(self.client.post(url, {"reason": "Discontinued"}).status_code, 404)
+
+        self.assertEqual(list(StockMovement.objects.values_list("kind", "change")), [("removed", -5)])
+
+
 class InventoryReportTests(TestCase):
     """SXFT-124 L2: stock levels today, plus movements in a date range."""
 
