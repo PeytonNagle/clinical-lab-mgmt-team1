@@ -75,11 +75,14 @@ def item_remove(request, pk):
     item = get_object_or_404(SupplyItem.objects.annotate(lot_count=Count("lots")), pk=pk, is_active=True)
     form = SupplyItemRemoveForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        record_movement(
-            StockMovement.Kind.REMOVED, item, -on_hand(item), user=request.user, note=form.cleaned_data["reason"]
-        )
-        item.deactivate()
-        log_event(request.user, "supply_removed", details=f"{item}, reason: {form.cleaned_data['reason']}")
+        with transaction.atomic():
+            # Lock and re-check so a double submit can't record the removal twice.
+            item = get_object_or_404(SupplyItem.objects.select_for_update(), pk=pk, is_active=True)
+            record_movement(
+                StockMovement.Kind.REMOVED, item, -on_hand(item), user=request.user, note=form.cleaned_data["reason"]
+            )
+            item.deactivate()
+            log_event(request.user, "supply_removed", details=f"{item}, reason: {form.cleaned_data['reason']}")
         messages.success(request, f"{item} removed.")
         return redirect("item_list")
     used_by = item.used_by.select_related("test_type")
