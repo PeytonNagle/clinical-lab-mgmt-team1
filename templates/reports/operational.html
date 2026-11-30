@@ -1,0 +1,52 @@
+{% extends "reports/base_report.html" %}
+
+{% block report %}
+{% if not has_results %}
+    <p class="text-muted">No results saved in this date range.</p>
+{% else %}
+    <h2 class="h5">Turnaround by test</h2>
+    <table class="table table-sm w-auto mb-1">
+        <thead><tr><th>Test</th><th class="text-end">Completed</th><th class="text-end">Avg hours</th><th class="text-end">Max hours</th></tr></thead>
+        <tbody>
+            {% for code, count, avg, longest in turnaround %}
+                <tr>
+                    <td>{{ code }}</td>
+                    <td class="text-end">{{ count }}</td>
+                    <td class="text-end">{{ avg|default_if_none:"–" }}</td>
+                    <td class="text-end">{{ longest|default_if_none:"–" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <p class="small text-muted mb-4">Hours from the order being placed to its result being saved.</p>
+
+    <h2 class="h5">Tests run per analyzer</h2>
+    <table class="table table-sm w-auto mb-4">
+        <thead><tr><th>Analyzer</th><th>Test</th><th class="text-end">Tests run</th></tr></thead>
+        <tbody>
+            {% for analyzer, tests, total in machines %}
+                {% for code, count in tests %}
+                    <tr><td>{{ analyzer }}</td><td>{{ code }}</td><td class="text-end">{{ count }}</td></tr>
+                {% endfor %}
+                <tr class="fw-semibold"><td>{{ analyzer }} total</td><td></td><td class="text-end">{{ total }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <h2 class="h5">Tests run per technician</h2>
+    <table class="table table-sm w-auto">
+        <thead>
+            <tr><th>Technician</th>{% for code in codes %}<th class="text-end">{{ code }}</th>{% endfor %}<th class="text-end">Total</th></tr>
+        </thead>
+        <tbody>
+            {% for tech, counts, total in technicians %}
+                <tr>
+                    <td>{{ tech }}</td>
+                    {% for count in counts %}<td class="text-end">{{ count }}</td>{% endfor %}
+                    <td class="text-end fw-semibold">{{ total }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endif %}
+{% endblock %}

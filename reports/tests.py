@@ -11,7 +11,7 @@ from billing.tests import make_user
 from core.models import LabInfo, User
 from inventory.models import StockLot, StockMovement, SupplyItem, TestSupply
 from inventory.stock import record_movement, use_supplies
-from lab.models import TestType
+from lab.models import PANEL_MODELS, TestOrder, TestType
 from lab.tests import make_order
 
 
@@ -61,7 +61,6 @@ class FinancialReportTests(TestCase):
             with self.subTest(role=role):
                 self.client.force_login(make_user(role, username=f"{role}-viewer"))
                 self.assertEqual(self.client.get(self.url).status_code, 403)
-                self.assertEqual(self.client.get(reverse("report_index")).status_code, 403)
 
 
 class InventoryReportTests(TestCase):
@@ -142,3 +141,51 @@ class StockLedgerTests(TestCase):
         self.assertEqual(
             self.ledger(), [("received", 10), ("used", -3), ("adjusted", -2), ("used", -2), ("removed", -3)]
         )
+
+
+class OperationalReportTests(TestCase):
+    """SXFT-125 L3: turnaround and tests run, by the date each result was saved."""
+
+    url = reverse("operational_report")
+
+    def setUp(self):
+        self.amy = User.objects.create_user(
+            username="amy", first_name="Amy", last_name="Lee", role=User.Role.TECHNICIAN, must_change_password=False
+        )
+        self.bo = make_user(User.Role.TECHNICIAN, username="bo")
+        self.client.force_login(self.amy)
+
+    def result(self, code, tech, ordered, saved):
+        order = make_order([code])
+        TestOrder.objects.filter(pk=order.pk).update(created_at=ordered)
+        values = {
+            "BMP": {"glucose": 90, "sodium": 140, "potassium": 4},
+            "CBC": {"wbc": 6, "hemoglobin": 14, "platelets": 250},
+            "LIPID": {"total_cholesterol": 180, "hdl": 50, "ldl": 100, "triglycerides": 120},
+        }[code]
+        model = PANEL_MODELS[code]
+        result = model.objects.create(order=order, performed_by=tech, measured_at=saved, **values)
+        model.objects.filter(pk=result.pk).update(received_at=saved)
+
+    def test_turnaround_machines_and_technicians_in_range(self):
+        self.result("BMP", self.amy, at(11, 1, 8), at(11, 1, 10))
+        self.result("BMP", self.amy, at(11, 29, 12), at(11, 30, 23))
+        self.result("CBC", self.bo, at(11, 2, 9), at(11, 2, 10))
+        self.result("LIPID", self.bo, at(10, 30, 0), at(10, 31, 23))
+
+        context = self.client.get(self.url, {"start": "2026-11-01", "end": "2026-11-30"}).context
+
+        self.assertEqual(
+            context["turnaround"], [("BMP", 2, 18.5, 35.0), ("CBC", 1, 1.0, 1.0), ("LIPID", 0, None, None)]
+        )
+        self.assertEqual(
+            context["machines"],
+            [("Chemistry", [("BMP", 2), ("LIPID", 0)], 2), ("Hematology", [("CBC", 1)], 1)],
+        )
+        self.assertEqual(context["technicians"], [("Amy Lee", [2, 0, 0], 2), ("Emily Johnson", [0, 1, 0], 1)])
+
+    def test_technician_sees_only_the_operational_report(self):
+        index = self.client.get(reverse("report_index"))
+        self.assertEqual([title for title, *_ in index.context["reports"]], ["Operational report"])
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertEqual(self.client.get(reverse("inventory_report")).status_code, 403)
