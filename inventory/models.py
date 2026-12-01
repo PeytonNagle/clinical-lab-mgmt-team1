@@ -23,7 +23,7 @@ class SupplyItem(models.Model):
 
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.CONSUMABLE)
 
-    # Used for the 20% low-stock alert. Empty means no alert.
+    # Used for the low-stock alert; the percent is set in Lab info. Empty means no alert.
     full_stock_quantity = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
@@ -130,3 +130,37 @@ class Reorder(models.Model):
     @property
     def is_open(self):
         return self.lot_id is None
+
+
+class StockMovement(models.Model):
+    """One change to an item's stock, kept so the inventory report can total a date range (SXFT-124)."""
+
+    class Kind(models.TextChoices):
+        RECEIVED = "received", "Received"
+        USED = "used", "Used"
+        ADJUSTED = "adjusted", "Adjusted"
+        REMOVED = "removed", "Removed"
+
+    item = models.ForeignKey(SupplyItem, on_delete=models.PROTECT, related_name="movements")
+
+    # Empty for a removal, which covers the whole item.
+    lot = models.ForeignKey(StockLot, null=True, blank=True, on_delete=models.PROTECT, related_name="movements")
+
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+
+    # Units added (positive) or taken away (negative). A removal stores minus the usable units it retired.
+    change = models.IntegerField()
+
+    # Reason for a removal, or the manager's note on a usage.
+    note = models.TextField(blank=True)
+
+    # Empty when stock is used by a sample collection, which logs its user in the activity log.
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.change:+} {self.item.unit} of {self.item}"

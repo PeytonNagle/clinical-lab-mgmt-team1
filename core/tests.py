@@ -387,7 +387,8 @@ class LabInfoTests(TestCase):
         return user
 
     def post_info(self, **overrides):
-        data =        data = {"name": "Desert Clinical Lab", "address": "123 Main St, Tucson, AZ",  "phone": "520-555-0101", "hours": "Mon-Fri 7am-5pm"}
+        data = {"name": "Desert Clinical Lab", "address": "123 Main St, Tucson, AZ", "phone": "520-555-0101",
+                "hours": "Mon-Fri 7am-5pm", "low_stock_percent": 20}
         data.update(overrides)
         return self.client.post(self.url, data)
 

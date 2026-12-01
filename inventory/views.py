@@ -10,8 +10,8 @@ from core.models import User
 from core.utils import log_event
 
 from .forms import ReceiveLotForm, StockLotForm, SupplyItemForm, SupplyItemRemoveForm, UseStockForm
-from .models import StockLot, SupplyItem
-from .stock import on_hand
+from .models import StockLot, StockMovement, SupplyItem
+from .stock import on_hand, record_movement
 
 # 6.4: inventory is the lab manager's job.
 manager_only = role_required(User.Role.LAB_MANAGER)
@@ -75,8 +75,14 @@ def item_remove(request, pk):
     item = get_object_or_404(SupplyItem.objects.annotate(lot_count=Count("lots")), pk=pk, is_active=True)
     form = SupplyItemRemoveForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        item.deactivate()
-        log_event(request.user, "supply_removed", details=f"{item}, reason: {form.cleaned_data['reason']}")
+        with transaction.atomic():
+            # Lock and re-check so a double submit can't record the removal twice.
+            item = get_object_or_404(SupplyItem.objects.select_for_update(), pk=pk, is_active=True)
+            record_movement(
+                StockMovement.Kind.REMOVED, item, -on_hand(item), user=request.user, note=form.cleaned_data["reason"]
+            )
+            item.deactivate()
+            log_event(request.user, "supply_removed", details=f"{item}, reason: {form.cleaned_data['reason']}")
         messages.success(request, f"{item} removed.")
         return redirect("item_list")
     used_by = item.used_by.select_related("test_type")
@@ -93,6 +99,7 @@ def lot_receive(request, pk):
         lot.item = item
         lot.received_by = request.user
         lot.save()
+        record_movement(StockMovement.Kind.RECEIVED, item, lot.quantity, lot=lot, user=request.user)
         log_event(
             request.user,
             "stock_received",
@@ -113,6 +120,8 @@ def lot_update(request, pk):
     form = StockLotForm(request.POST or None, instance=lot)
     if request.method == "POST" and form.is_valid():
         form.save()
+        if lot.quantity != before:
+            record_movement(StockMovement.Kind.ADJUSTED, lot.item, lot.quantity - before, lot=lot, user=request.user)
         log_event(
             request.user,
             "stock_updated",
@@ -140,6 +149,7 @@ def lot_use(request, pk):
                 lot.quantity = before - used
                 lot.save(update_fields=["quantity"])
                 note = form.cleaned_data["note"]
+                record_movement(StockMovement.Kind.USED, lot.item, -used, lot=lot, user=request.user, note=note)
                 log_event(
                     request.user,
                     "stock_used",

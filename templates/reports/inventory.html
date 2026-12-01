@@ -1,0 +1,71 @@
+{% extends "reports/base_report.html" %}
+
+{% block report %}
+<h2 class="h5">Stock levels <span class="text-muted fs-6">as of today</span></h2>
+{% if items %}
+    <table class="table table-sm table-striped mb-1">
+        <thead>
+            <tr><th>Item</th><th>Kind</th><th class="text-end">On hand</th><th class="text-end">% of full</th><th>Nearest expiry</th><th>Flag</th></tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+                <tr>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.get_kind_display }}</td>
+                    <td class="text-end">{{ item.on_hand }} {{ item.unit }}</td>
+                    <td class="text-end">{% if item.percent is not None %}{{ item.percent }}%{% else %}&ndash;{% endif %}</td>
+                    <td>{{ item.nearest_expiry|date:"Y-m-d"|default:"–" }}</td>
+                    <td>{% for flag in item.flags %}<span class="badge text-bg-warning">{{ flag }}</span> {% empty %}OK{% endfor %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <p class="small text-muted mb-4">Low: under {{ low_percent }}% of full stock. Expiring: a lot with units left expires within 30 days or has expired.</p>
+{% else %}
+    <p class="text-muted mb-4">No supply items yet.</p>
+{% endif %}
+
+<h2 class="h5">Usage in this range</h2>
+{% if usage %}
+    <table class="table table-sm table-striped mb-4">
+        <thead>
+            <tr><th>Item</th><th class="text-end">Received</th><th class="text-end">Used</th><th class="text-end">Adjusted</th><th class="text-end">Net change</th></tr>
+        </thead>
+        <tbody>
+            {% for row in usage %}
+                <tr>
+                    <td>{{ row.item__name }}</td>
+                    <td class="text-end">{{ row.received|stringformat:"+d" }}</td>
+                    <td class="text-end">{{ row.used|stringformat:"+d" }}</td>
+                    <td class="text-end">{{ row.adjusted|stringformat:"+d" }}</td>
+                    <td class="text-end fw-semibold">{{ row.net|stringformat:"+d" }} {{ row.item__unit }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p class="text-muted mb-4">No stock received, used or adjusted in this date range.</p>
+{% endif %}
+
+<h2 class="h5">Removals in this range</h2>
+{% if removals %}
+    <table class="table table-sm table-striped">
+        <thead>
+            <tr><th>Item</th><th class="text-end">Units on hand when removed</th><th>Date</th><th>By</th><th>Reason</th></tr>
+        </thead>
+        <tbody>
+            {% for removal in removals %}
+                <tr>
+                    <td>{{ removal.item.name }}</td>
+                    <td class="text-end">{{ removal.units }} {{ removal.item.unit }}</td>
+                    <td>{{ removal.created_at|date:"Y-m-d" }}</td>
+                    <td>{{ removal.user.get_full_name|default:removal.user.username|default:"–" }}</td>
+                    <td>{{ removal.note }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p class="text-muted">No items removed in this date range.</p>
+{% endif %}
+{% endblock %}

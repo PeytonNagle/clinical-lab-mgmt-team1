@@ -45,12 +45,13 @@ class RegistrationForm(forms.ModelForm):
 class LabInfoForm(forms.ModelForm):
     class Meta:
         model = LabInfo
-        fields = ["name", "address", "phone", "hours"]
-        labels = {"name": "Lab name"}
+        fields = ["name", "address", "phone", "hours", "low_stock_percent"]
+        labels = {"name": "Lab name", "low_stock_percent": "Low-stock alert (%)"}
         field_classes = {"phone": PhoneField}
         widgets = {
             "name": forms.TextInput(attrs={"class": "form-control"}),
             "address": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
             "phone": forms.TextInput(attrs={"class": "form-control"}),
             "hours": forms.TextInput(attrs={"class": "form-control"}),
+            "low_stock_percent": forms.NumberInput(attrs={"class": "form-control", "min": 1, "max": 100}),
         }

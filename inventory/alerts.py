@@ -6,21 +6,30 @@ from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from core.models import LabInfo
+
 from .models import Reorder, StockLot, SupplyItem
 
-LOW_STOCK_PERCENT = 20
+DEFAULT_LOW_STOCK_PERCENT = 20
 
 EXPIRY_WARNING_DAYS = 30
 
 
+def low_stock_percent():
+    """The manager's low-stock percent from Lab info, or 20 before Lab info is set."""
+    info = LabInfo.load()
+    return info.low_stock_percent if info else DEFAULT_LOW_STOCK_PERCENT
+
+
 def low_stock_items(today=None):
-    """Active items under 20% of full stock. Expired lots don't count."""
+    """Active items under the low-stock percent of full stock. Expired lots don't count."""
     today = today or timezone.localdate()
+    percent = low_stock_percent()
     usable = Q(lots__quantity__gt=0, lots__expiry_date__gte=today)
     items = SupplyItem.objects.filter(is_active=True, full_stock_quantity__isnull=False).annotate(
         on_hand=Coalesce(Sum("lots__quantity", filter=usable), 0)
     )
-    low = [item for item in items if item.on_hand * 100 < item.full_stock_quantity * LOW_STOCK_PERCENT]
+    low = [item for item in items if item.on_hand * 100 < item.full_stock_quantity * percent]
 
     open_reorders = {}
     for reorder in Reorder.objects.filter(item__in=low, lot__isnull=True).order_by("placed_at"):
@@ -50,6 +59,6 @@ def inventory_alerts(today=None):
     return {
         "low_stock": low_stock_items(today),
         "expiring": expiring_lots(today),
-        "low_percent": LOW_STOCK_PERCENT,
+        "low_percent": low_stock_percent(),
         "warning_days": EXPIRY_WARNING_DAYS,
     }

@@ -1,13 +1,17 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
+from django.db import transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from billing.models import Purchase
 from billing.tests import make_user
-from core.models import User
+from core.models import LabInfo, User
+from inventory.models import StockLot, StockMovement, SupplyItem, TestSupply
+from inventory.stock import record_movement, use_supplies
+from lab.models import TestType
 from lab.tests import make_order
 
 
@@ -58,3 +62,100 @@ class FinancialReportTests(TestCase):
                 self.client.force_login(make_user(role, username=f"{role}-viewer"))
                 self.assertEqual(self.client.get(self.url).status_code, 403)
                 self.assertEqual(self.client.get(reverse("report_index")).status_code, 403)
+
+
+class RemovalLedgerTests(TestCase):
+    """SXFT-124 L2: a removal records the usable units it retired, once."""
+
+    def test_removal_counts_only_usable_units_and_is_recorded_once(self):
+        manager = make_user(User.Role.LAB_MANAGER)
+        self.client.force_login(manager)
+        cups = SupplyItem.objects.create(name="Urine cup", unit="cups")
+        for number, quantity, expiry in (("OK", 5, date(2099, 1, 1)), ("OLD", 4, date(2000, 1, 1))):
+            StockLot.objects.create(item=cups, lot_number=number, quantity=quantity, expiry_date=expiry, received_by=manager)
+        url = reverse("item_remove", args=[cups.pk])
+
+        self.client.post(url, {"reason": "Discontinued"})
+        self.assertEqual(self.client.post(url, {"reason": "Discontinued"}).status_code, 404)
+
+        self.assertEqual(list(StockMovement.objects.values_list("kind", "change")), [("removed", -5)])
+
+
+class InventoryReportTests(TestCase):
+    """SXFT-124 L2: stock levels today, plus movements in a date range."""
+
+    url = reverse("inventory_report")
+
+    def setUp(self):
+        self.manager = make_user(User.Role.LAB_MANAGER)
+        self.client.force_login(self.manager)
+        self.cups = SupplyItem.objects.create(name="Urine cup", unit="cups", full_stock_quantity=10)
+
+    def move(self, kind, change, when, note=""):
+        movement = record_movement(kind, self.cups, change, user=self.manager, note=note)
+        StockMovement.objects.filter(pk=movement.pk).update(created_at=when)
+
+    def report(self):
+        return self.client.get(self.url, {"start": "2026-11-01", "end": "2026-11-30"}).context
+
+    def test_usage_totals_by_kind_in_range_and_removals_listed_apart(self):
+        Kind = StockMovement.Kind
+        self.move(Kind.RECEIVED, 30, at(11, 1, 0))
+        self.move(Kind.USED, -4, at(11, 10))
+        self.move(Kind.USED, -2, at(11, 30, 23))
+        self.move(Kind.ADJUSTED, -1, at(11, 12))
+        self.move(Kind.REMOVED, -23, at(11, 20), note="Supplier discontinued")
+        self.move(Kind.USED, -50, at(10, 31, 23))
+
+        context = self.report()
+
+        row = context["usage"].get()
+        self.assertEqual(
+            (row["received"], row["used"], row["adjusted"], row["net"]), (30, -6, -1, 23)
+        )
+        removal = context["removals"].get()
+        self.assertEqual((removal.units, removal.note), (23, "Supplier discontinued"))
+
+    def flags(self):
+        return next(item.flags for item in self.report()["items"] if item.pk == self.cups.pk)
+
+    def test_low_flag_follows_the_lab_info_percent(self):
+        StockLot.objects.create(
+            item=self.cups, lot_number="L1", quantity=4, expiry_date=date(2099, 1, 1), received_by=self.manager
+        )
+        LabInfo.objects.create(name="Lab", address="1 Main", phone="520-555-0101", hours="9-5", low_stock_percent=20)
+        self.assertEqual(self.flags(), [])
+
+        LabInfo.objects.update(low_stock_percent=50)
+        self.assertEqual(self.flags(), ["Low"])
+
+
+class StockLedgerTests(TestCase):
+    """SXFT-124 L2: every stock change the app makes lands in the ledger the report reads."""
+
+    def setUp(self):
+        self.manager = make_user(User.Role.LAB_MANAGER)
+        self.client.force_login(self.manager)
+        self.cups = SupplyItem.objects.create(name="Urine cup", unit="cups", full_stock_quantity=10)
+
+    def ledger(self):
+        return list(StockMovement.objects.order_by("pk").values_list("kind", "change"))
+
+    def test_receive_use_adjust_collect_and_remove_are_recorded(self):
+        self.client.post(
+            reverse("lot_receive", args=[self.cups.pk]),
+            {"lot_number": "L1", "quantity": 10, "expiry_date": "2099-01-01"},
+        )
+        lot = StockLot.objects.get()
+        self.client.post(reverse("lot_use", args=[lot.pk]), {"units_used": 3, "note": "spill"})
+        self.client.post(
+            reverse("lot_update", args=[lot.pk]), {"lot_number": "L1", "quantity": 5, "expiry_date": "2099-01-01"}
+        )
+        TestSupply.objects.create(test_type=TestType.objects.get(code="BMP"), item=self.cups, quantity=2)
+        with transaction.atomic():
+            use_supplies("BMP")
+        self.client.post(reverse("item_remove", args=[self.cups.pk]), {"reason": "Supplier discontinued"})
+
+        self.assertEqual(
+            self.ledger(), [("received", 10), ("used", -3), ("adjusted", -2), ("used", -2), ("removed", -3)]
+        )
