@@ -172,7 +172,12 @@ def result_upload(request):
                 details=f"Order #{result.order_id}, {result.TEST_CODE}: {values}",
             )
         for where, reason in report.rejected:
-            log_event(request.user, "result_rejected", details=f"{file_name}, {where}: {reason}")
+            log_event(
+                request.user,
+                "result_rejected",
+                patient=report.rejected_patients.get(where),
+                details=f"{file_name}, {where}: {reason}",
+            )
         # Logged last so the summary sits on top of the newest-first log.
         log_event(
             request.user,

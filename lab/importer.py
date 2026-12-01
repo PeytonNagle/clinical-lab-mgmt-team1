@@ -17,7 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import PANEL_MODELS, TestOrder
+from .models import PANEL_MODELS, Sample, TestOrder
 
 # Test ID -> the panel model it belongs to, e.g. "GLU" -> BMPResult.
 PANEL_FOR_TEST_ID = {
@@ -27,6 +27,14 @@ PANEL_FOR_TEST_ID = {
 
 class ParseError(ValueError):
     pass
+
+
+class SampleNotCollected(ParseError):
+    """The order has no collected sample yet (SXFT-100). Keeps the patient so the rejection can be logged to them."""
+
+    def __init__(self, order):
+        super().__init__(f"Sample not collected for order {order.pk}")
+        self.patient = order.patient
 
 
 @dataclass
@@ -80,12 +88,14 @@ class ImportReport:
     saved: list = field(default_factory=list)
     # (where, reason) pairs, e.g. ("Line 3", "unknown Test ID 'XYZ'") or ("Order 12, CBC", "...").
     rejected: list = field(default_factory=list)
+    # where -> patient, for rejections whose patient is known (e.g. sample not collected).
+    rejected_patients: dict = field(default_factory=dict)
 
 
 def import_results(text, user):
     """Read a whole result file and save one panel result per order and panel.
 
-    A panel is saved only when its order exists, the order asked for that panel, the patient is
+    A panel is saved only when its order exists, its sample has been collected, the order asked for that panel, the patient is
     active, the panel has no result yet, and the file has every value on the panel exactly once.
     Anything else is rejected and left out; the rest of the file is still saved.
 
@@ -116,6 +126,9 @@ def import_results(text, user):
                 result = _save_panel(barcode, panel, lines, user)
         except ParseError as error:
             report.rejected.append((where, str(error)))
+            patient = getattr(error, "patient", None)
+            if patient is not None:
+                report.rejected_patients[where] = patient
         else:
             report.saved.append(result)
     return report
@@ -128,6 +141,10 @@ def _save_panel(barcode, panel, lines, user):
         raise ParseError("no order with this ID")
     if not order.patient.is_active:
         raise ParseError("the order's patient has been removed")
+    # SXFT-100: results only for an order whose sample has been collected.
+    sample = Sample.objects.filter(order=order).first()
+    if sample is None or sample.collected_at is None:
+        raise SampleNotCollected(order)
     if not order.tests.filter(code=panel.TEST_CODE).exists():
         raise ParseError(f"the order did not request a {panel.TEST_CODE}")
     if panel.objects.filter(order=order).exists():
