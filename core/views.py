@@ -8,7 +8,6 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
-from django.contrib.auth.decorators import login_required
 from django.db.models import Max, Sum
 from django.views.decorators.http import require_POST
 
@@ -22,8 +21,8 @@ def home(request):
     """Send each user to their role's home page."""
     role = request.user.role
     if role not in STAFF_ROLES:
-        # Patient and provider login comes with SXFT-29.
-        raise PermissionDenied("This account type can't log in yet.")
+        # Patient and provider login comes with SXFT-29. Until then, the standard 403 page (SXFT-93).
+        raise PermissionDenied
     # Placeholder home pages. When a story builds a role's real home page, redirect to it here instead.
     return redirect("role_home", role=role)
 
@@ -55,11 +54,8 @@ class SetFirstPasswordView(ChangePasswordView):
 
 
 
-@login_required
+@role_required(User.Role.LAB_MANAGER)
 def register_staff(request):
-    if request.user.role != User.Role.LAB_MANAGER:
-        raise PermissionDenied("Only lab managers can create staff accounts.")
-
     if request.method == "POST":
         form = RegistrationForm(request.POST)
 

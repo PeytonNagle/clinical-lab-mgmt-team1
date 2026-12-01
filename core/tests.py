@@ -615,3 +615,94 @@ class SettingsFromEnvTests(SimpleTestCase):
         result = load_settings(SECRET_KEY="", DEBUG="False")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SECRET_KEY", result.stderr)
+
+
+class AccessDeniedTests(TestCase):
+    """SXFT-93: one rule for "not allowed". A wrong role gets a 403 with the same friendly page;
+    someone not logged in is sent to log in."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from inventory.models import SupplyItem
+        from lab.models import Sample
+        from lab.tests import make_order
+
+        cls.users = {
+            role: User.objects.create_user(username=f"u-{role}", role=role, must_change_password=False)
+            for role in User.Role
+        }
+        cls.order = make_order(["BMP"])
+        cls.sample = Sample.objects.create(order=make_order(["BMP"]), sample_type=Sample.SampleType.BLOOD)
+        cls.item = SupplyItem.objects.first()
+
+    def login_as(self, role):
+        self.client.force_login(self.users[role])
+
+    def assert_denied(self, response, role):
+        self.assertEqual(response.status_code, 403)
+        self.assertTemplateUsed(response, "403.html")
+        self.assertContains(response, "You don't have access to this", status_code=403)
+        self.assertContains(response, f"logged in as a {User.Role(role).label}", status_code=403)
+
+    def test_technician_on_manager_page_gets_the_403_page(self):
+        self.login_as(User.Role.TECHNICIAN)
+        response = self.client.get(reverse("lab_info"))
+        self.assert_denied(response, User.Role.TECHNICIAN)
+        self.assertContains(response, "Back to home", status_code=403)
+        self.assertContains(response, f'href="{reverse("home")}"', status_code=403)
+        self.assertNotContains(response, "PermissionDenied", status_code=403)
+
+    def test_anonymous_user_is_sent_to_login_not_403(self):
+        url = reverse("lab_info")
+        response = self.client.get(url)
+        self.assertRedirects(response, f"{reverse('login')}?next={url}", fetch_redirect_response=False)
+
+    def test_wrong_role_posting_an_action_gets_the_same_page(self):
+        self.login_as(User.Role.CASHIER)
+        response = self.client.post(reverse("sample_print", args=[self.sample.pk]))
+        self.assert_denied(response, User.Role.CASHIER)
+        self.sample.refresh_from_db()
+        self.assertFalse(self.sample.is_printed)
+
+    def test_register_staff_uses_the_same_page(self):
+        self.login_as(User.Role.TECHNICIAN)
+        self.assert_denied(self.client.get(reverse("register_staff")), User.Role.TECHNICIAN)
+
+    def test_patient_gets_log_out_instead_of_back_to_home(self):
+        self.login_as(User.Role.PATIENT)
+        response = self.client.get("/")
+        self.assert_denied(response, User.Role.PATIENT)
+        self.assertContains(response, "Log out", status_code=403)
+        self.assertNotContains(response, "Back to home", status_code=403)
+
+    def test_each_restricted_url_allows_only_its_roles(self):
+        R = User.Role
+        manager, collector, tech, cashier = R.LAB_MANAGER, R.SPECIMEN_COLLECTOR, R.TECHNICIAN, R.CASHIER
+        staff = {manager, collector, tech, R.PATHOLOGIST, cashier}
+        # (method, url, roles allowed, status the allowed role gets)
+        cases = [
+            ("get", reverse("lab_info"), {manager}, 200),
+            ("get", reverse("locked_accounts"), {manager}, 200),
+            ("get", reverse("register_staff"), {manager}, 200),
+            ("get", reverse("item_list"), {manager}, 200),
+            ("get", reverse("item_detail", args=[self.item.pk]), {manager}, 200),
+            ("get", reverse("reorder_list"), {manager}, 200),
+            ("get", reverse("result_upload"), {tech}, 200),
+            ("get", reverse("collector_dashboard"), {collector, manager}, 200),
+            ("get", reverse("sample_label", args=[self.sample.pk]), {collector, manager}, 200),
+            ("get", reverse("checkout", args=[self.order.pk]), {cashier}, 200),
+            ("get", reverse("patient_list"), staff, 200),
+            ("get", reverse("order_list"), staff, 200),
+            ("post", reverse("unlock_account"), {manager}, 302),
+            ("post", reverse("sample_reprint", args=[self.sample.pk]), {manager}, 302),
+            ("post", reverse("collect_sample", args=[self.order.pk]), {collector}, 302),
+        ]
+        for method, url, allowed, ok_status in cases:
+            for role in User.Role:
+                with self.subTest(method=method, url=url, role=role):
+                    self.login_as(role)
+                    response = getattr(self.client, method)(url)
+                    if role in allowed:
+                        self.assertEqual(response.status_code, ok_status)
+                    else:
+                        self.assert_denied(response, role)
