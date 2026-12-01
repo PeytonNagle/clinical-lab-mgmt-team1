@@ -551,6 +551,18 @@ def make_order(codes=("BMP",), patient=None):
     return order
 
 
+def collect_sample(order):
+    """Mark the order's sample as collected, straight in the DB (no collector page, so no stock used)."""
+    return Sample.objects.create(order=order, sample_type=Sample.SampleType.BLOOD, collected_at=timezone.now())
+
+
+def make_collected_order(codes=("BMP",), patient=None):
+    """An order whose sample has been collected, so the importer accepts its results (SXFT-100)."""
+    order = make_order(codes, patient)
+    collect_sample(order)
+    return order
+
+
 def stock_everything(quantity=100):
     """Put a fresh lot of every supply item in stock, so collecting isn't blocked."""
     manager, _ = User.objects.get_or_create(username="stock-manager", defaults={"role": User.Role.LAB_MANAGER})
@@ -855,7 +867,7 @@ class ImportResultsTests(TestCase):
         self.tech = User.objects.create_user(username="tech", role=User.Role.TECHNICIAN)
 
     def test_saves_all_three_panels_to_their_order_and_patient(self):
-        order = make_order(["BMP", "CBC", "LIPID"])
+        order = make_collected_order(["BMP", "CBC", "LIPID"])
         report = import_results(bmp_lines(order.pk) + cbc_lines(order.pk) + lipid_lines(order.pk), self.tech)
         self.assertEqual(report.rejected, [])
         self.assertEqual(len(report.saved), 3)
@@ -872,32 +884,32 @@ class ImportResultsTests(TestCase):
         self.assertFalse(BMPResult.objects.exists())
 
     def test_rejects_panel_the_order_did_not_request(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         report = import_results(cbc_lines(order.pk), self.tech)
         self.assertEqual(report.rejected, [(f"Order {order.pk}, CBC", "the order did not request a CBC")])
 
     def test_rejects_removed_patient(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         order.patient.deactivate()
         report = import_results(bmp_lines(order.pk), self.tech)
         self.assertIn("removed", report.rejected[0][1])
         self.assertFalse(BMPResult.objects.exists())
 
     def test_rejects_incomplete_panel(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         text = "\n".join(bmp_lines(order.pk).splitlines()[:2])
         report = import_results(text, self.tech)
         self.assertEqual(report.rejected, [(f"Order {order.pk}, BMP", "missing K")])
 
     def test_rejects_second_result_for_the_same_panel(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         import_results(bmp_lines(order.pk), self.tech)
         report = import_results(bmp_lines(order.pk, glucose="200"), self.tech)
         self.assertIn("already has a result", report.rejected[0][1])
         self.assertEqual(BMPResult.objects.get(order=order).glucose, Decimal("92"))
 
     def test_rejects_unknown_test_id_and_bad_lines_but_keeps_the_rest(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         text = bmp_lines(order.pk) + f"{order.pk}|Test^XYZ^Mystery|1|202610211340\nnot a result line\n"
         report = import_results(text, self.tech)
         self.assertEqual(len(report.saved), 1)
@@ -922,7 +934,7 @@ class ResultUploadViewTests(TestCase):
 
     def test_technician_uploads_file_and_sees_saved_and_rejected(self):
         tech = self.login_as(User.Role.TECHNICIAN)
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         response = self.upload(bmp_lines(order.pk, glucose="150") + bmp_lines(9999))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(BMPResult.objects.get(order=order).performed_by, tech)
@@ -932,7 +944,7 @@ class ResultUploadViewTests(TestCase):
 
     def test_upload_logs_summary_each_saved_panel_and_each_rejection(self):
         tech = self.login_as(User.Role.TECHNICIAN)
-        bmp_order, cbc_order = make_order(["BMP"]), make_order(["CBC"])
+        bmp_order, cbc_order = make_collected_order(["BMP"]), make_collected_order(["CBC"])
         # Two complete panels (one per order) and one line that can't be read.
         self.upload(bmp_lines(bmp_order.pk) + cbc_lines(cbc_order.pk) + "not a result line\n", name="day1.txt")
 
@@ -1003,13 +1015,13 @@ class ImportEdgeCaseTests(TestCase):
         self.assertEqual((report.saved, report.rejected), ([], []))
 
     def test_blank_lines_are_skipped_but_line_numbers_stay_right(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         report = import_results("\n" + bmp_lines(order.pk) + "\nnot a result line", self.tech)
         self.assertEqual(len(report.saved), 1)
         self.assertEqual(report.rejected, [("Line 6", "expected 4 fields separated by |")])
 
     def test_rejects_a_value_sent_twice_on_one_panel(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         text = bmp_lines(order.pk) + f"{order.pk}|Test^GLU^Glucose|95|202610211342\n"
         report = import_results(text, self.tech)
         self.assertEqual(report.rejected, [(f"Order {order.pk}, BMP", "GLU appears more than once")])
@@ -1020,14 +1032,14 @@ class ImportEdgeCaseTests(TestCase):
         self.assertEqual(report.rejected, [("Order abc, BMP", "no order with this ID")])
 
     def test_rejects_value_too_large_for_the_database(self):
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         report = import_results(bmp_lines(order.pk, glucose="12345678"), self.tech)
         self.assertEqual(len(report.rejected), 1)
         self.assertIn("glucose", report.rejected[0][1])
         self.assertFalse(BMPResult.objects.exists())
 
     def test_a_bad_panel_does_not_block_another_panel_on_the_same_order(self):
-        order = make_order(["BMP", "CBC"])
+        order = make_collected_order(["BMP", "CBC"])
         incomplete_cbc = "\n".join(cbc_lines(order.pk).splitlines()[:2])
         report = import_results(bmp_lines(order.pk) + incomplete_cbc, self.tech)
         self.assertEqual(len(report.saved), 1)
@@ -1035,14 +1047,70 @@ class ImportEdgeCaseTests(TestCase):
         self.assertTrue(BMPResult.objects.filter(order=order).exists())
 
     def test_each_order_gets_its_own_values_and_patient(self):
-        first = make_order(["BMP"])
+        first = make_collected_order(["BMP"])
         second_patient = make_patient(first_name="John")
         second_patient.save()
-        second = make_order(["BMP"], patient=second_patient)
+        second = make_collected_order(["BMP"], patient=second_patient)
         import_results(bmp_lines(first.pk, glucose="80") + bmp_lines(second.pk, glucose="130"), self.tech)
         self.assertEqual(BMPResult.objects.get(order=first).glucose, Decimal("80"))
         self.assertEqual(BMPResult.objects.get(order=second).glucose, Decimal("130"))
         self.assertEqual(BMPResult.objects.get(order=second).patient, second_patient)
+
+
+class ImportRequiresCollectedSampleTests(TestCase):
+    """SXFT-100 (F3): results are only imported for an order whose sample has been collected."""
+
+    def setUp(self):
+        self.tech = User.objects.create_user(username="tech", role=User.Role.TECHNICIAN, must_change_password=False)
+
+    def upload(self, text, name="results.txt"):
+        self.client.force_login(self.tech)
+        return self.client.post(reverse("result_upload"), {"file": SimpleUploadedFile(name, text.encode())})
+
+    def test_order_with_collected_sample_is_saved(self):
+        order = make_collected_order(["BMP"])
+        report = import_results(bmp_lines(order.pk), self.tech)
+        self.assertEqual(report.rejected, [])
+        self.assertEqual(len(report.saved), 1)
+        self.assertTrue(BMPResult.objects.filter(order=order).exists())
+
+    def test_order_with_no_sample_is_rejected_and_logged(self):
+        order = make_order(["BMP"])
+        response = self.upload(bmp_lines(order.pk), name="day1.txt")
+        reason = f"Sample not collected for order {order.pk}"
+        self.assertEqual(response.context["report"].rejected, [(f"Order {order.pk}, BMP", reason)])
+        self.assertContains(response, reason)
+        self.assertFalse(BMPResult.objects.exists())
+        rejected = ActivityLog.objects.get(action="result_rejected")
+        self.assertEqual(rejected.patient, order.patient)
+        self.assertEqual(rejected.details, f"day1.txt, Order {order.pk}, BMP: {reason}")
+
+    def test_sample_not_yet_collected_is_rejected_the_same_way(self):
+        order = make_order(["BMP"])
+        Sample.objects.create(order=order, sample_type=Sample.SampleType.BLOOD)  # label made, not drawn
+        report = import_results(bmp_lines(order.pk), self.tech)
+        self.assertEqual(
+            report.rejected, [(f"Order {order.pk}, BMP", f"Sample not collected for order {order.pk}")]
+        )
+        self.assertEqual(report.rejected_patients, {f"Order {order.pk}, BMP": order.patient})
+        self.assertFalse(BMPResult.objects.exists())
+
+    def test_mixed_file_saves_the_collected_order_and_rejects_the_other(self):
+        collected, uncollected = make_collected_order(["BMP"]), make_order(["BMP"])
+        response = self.upload(bmp_lines(collected.pk) + bmp_lines(uncollected.pk), name="mixed.txt")
+        report = response.context["report"]
+        self.assertEqual([r.order for r in report.saved], [collected])
+        self.assertEqual(
+            report.rejected,
+            [(f"Order {uncollected.pk}, BMP", f"Sample not collected for order {uncollected.pk}")],
+        )
+        self.assertContains(response, "Saved (1)")
+        self.assertContains(response, "Rejected (1)")
+        self.assertTrue(BMPResult.objects.filter(order=collected).exists())
+        self.assertFalse(BMPResult.objects.filter(order=uncollected).exists())
+        summary = ActivityLog.objects.get(action="results_imported")
+        self.assertEqual(summary.details, "mixed.txt: 1 saved, 1 rejected")
+        self.assertEqual(ActivityLog.objects.get(action="result_rejected").patient, uncollected.patient)
 
 
 SAMPLE_DIR = Path(settings.BASE_DIR) / "sample_data"
@@ -1061,7 +1129,7 @@ class SampleDataTests(TestCase):
         patient = make_patient()
         patient.save()
         panels = ["BMP", "CBC", "LIPID"]
-        self.orders = {str(n): make_order(panels[: (n - 1) % 3 + 1], patient) for n in range(1, 11)}
+        self.orders = {str(n): make_collected_order(panels[: (n - 1) % 3 + 1], patient) for n in range(1, 11)}
 
     def load(self, name):
         """The sample file with each seed order ID swapped for the matching test order's ID."""
@@ -1263,6 +1331,7 @@ class PatientHistoryEndToEndTests(TestCase):
             "insurance_policy_number": patient.insurance_policy_number,
         })
         order = TestOrder.objects.get(patient=patient)
+        collect_sample(order)  # SXFT-100: results import only for a collected sample.
 
         upload = SimpleUploadedFile("chemistry_bmp.txt", self.sample_bmp_file_for(order).encode())
         self.client.post(reverse("result_upload"), {"file": upload})

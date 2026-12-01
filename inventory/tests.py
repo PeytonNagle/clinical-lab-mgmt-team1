@@ -13,7 +13,7 @@ from core.models import ActivityLog, STAFF_ROLES, User
 from lab import views as lab_views
 from lab.importer import import_results
 from lab.models import Sample
-from lab.tests import bmp_lines, cbc_lines, make_order
+from lab.tests import bmp_lines, cbc_lines, make_collected_order, make_order
 
 from .models import Reorder, StockLot, SupplyItem, TestSupply
 from .alerts import expiring_lots, low_stock_items
@@ -271,7 +271,7 @@ class ImportDoesNotUseStockTests(TestCase):
 
     def test_saved_panels_take_no_stock(self):
         before = stock_levels()
-        bmp_order, cbc_order = make_order(["BMP"]), make_order(["CBC"])
+        bmp_order, cbc_order = make_collected_order(["BMP"]), make_collected_order(["CBC"])
         report = import_results(bmp_lines(bmp_order.pk) + cbc_lines(cbc_order.pk), self.tech)
         self.assertEqual(len(report.saved), 2)
         self.assertEqual(stock_levels(), before)
@@ -284,7 +284,7 @@ class ImportDoesNotUseStockTests(TestCase):
 
     def test_no_stock_still_saves_the_result(self):
         supply("BMP reagent cartridge").lots.update(quantity=0)
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         report = import_results(bmp_lines(order.pk), self.tech)
         self.assertEqual(len(report.saved), 1)
         self.assertEqual(report.rejected, [])
@@ -458,7 +458,7 @@ class UploadIgnoresStockTests(TestCase):
 
     def test_upload_page_saves_without_stock_warning(self):
         self.client.force_login(User.objects.create_user(username="t", role=User.Role.TECHNICIAN, must_change_password=False))
-        order = make_order(["BMP"])
+        order = make_collected_order(["BMP"])
         upload = SimpleUploadedFile("bmp.txt", bmp_lines(order.pk).encode())
         response = self.client.post(reverse("result_upload"), {"file": upload})
         self.assertContains(response, "Saved (1)")
