@@ -1936,3 +1936,253 @@ class SupplyCheckPageTests(TestCase):
     def test_other_roles_are_forbidden(self):
         self.client.force_login(self.make_user("tech", User.Role.TECHNICIAN))
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+def make_user(role, username=None):
+    return User.objects.create_user(username=username or f"{role}1", role=role, must_change_password=False)
+
+
+def make_completed_order(codes=("BMP",), potassium="4.1"):
+    """An order with all its results imported, so it is waiting for the technician."""
+    order = make_collected_order(codes)
+    lines = {"BMP": bmp_lines(order.pk, potassium=potassium), "CBC": cbc_lines(order.pk), "LIPID": lipid_lines(order.pk)}
+    tech, _ = User.objects.get_or_create(username="importer", defaults={"role": User.Role.TECHNICIAN})
+    import_results("".join(lines[code] for code in codes), tech)
+    order.refresh_from_db()
+    return order
+
+
+class OrderCompletedTests(TestCase):
+    """SXFT-119: an order moves to Completed once every test on it has a result."""
+
+    def setUp(self):
+        self.tech = make_user(User.Role.TECHNICIAN)
+
+    def test_all_results_in_marks_the_order_completed(self):
+        order = make_collected_order(["BMP", "CBC"])
+        import_results(bmp_lines(order.pk) + cbc_lines(order.pk), self.tech)
+        order.refresh_from_db()
+        self.assertEqual(order.status, TestOrder.Status.COMPLETED)
+
+    def test_order_stays_pending_while_a_result_is_missing(self):
+        order = make_collected_order(["BMP", "CBC"])
+        import_results(bmp_lines(order.pk), self.tech)
+        order.refresh_from_db()
+        self.assertEqual(order.status, TestOrder.Status.PENDING)
+
+        import_results(cbc_lines(order.pk), self.tech)
+        order.refresh_from_db()
+        self.assertEqual(order.status, TestOrder.Status.COMPLETED)
+
+    def test_panel_results_are_in_panel_order(self):
+        order = make_completed_order(["BMP", "CBC", "LIPID"])
+        self.assertEqual([r.TEST_CODE for r in order.panel_results()], ["BMP", "CBC", "LIPID"])
+        self.assertTrue(order.has_all_results())
+
+
+class ValidateResultsTests(TestCase):
+    """SXFT-119: the technician validates, then the pathologist, each with who and when."""
+
+    def setUp(self):
+        self.tech = make_user(User.Role.TECHNICIAN)
+        self.pathologist = make_user(User.Role.PATHOLOGIST)
+        self.order = make_completed_order()
+
+    def validate(self, user):
+        self.client.force_login(user)
+        return self.client.post(reverse("order_validate", args=[self.order.pk]))
+
+    def test_technician_then_pathologist_validates(self):
+        response = self.validate(self.tech)
+        self.assertRedirects(response, reverse("validation_queue"))
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, TestOrder.Status.TECH_VALIDATED)
+        self.assertEqual(self.order.tech_validated_by, self.tech)
+        self.assertIsNotNone(self.order.tech_validated_at)
+        self.assertIsNone(self.order.validated_at)
+
+        self.validate(self.pathologist)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, TestOrder.Status.VALIDATED)
+        self.assertEqual(self.order.validated_by, self.pathologist)
+        self.assertGreaterEqual(self.order.validated_at, self.order.tech_validated_at)
+
+    def test_each_step_is_logged_on_the_patient(self):
+        self.validate(self.tech)
+        self.validate(self.pathologist)
+        tech_entry = ActivityLog.objects.get(action="results_tech_validated")
+        path_entry = ActivityLog.objects.get(action="results_validated")
+        self.assertEqual((tech_entry.user, tech_entry.patient), (self.tech, self.order.patient))
+        self.assertEqual((path_entry.user, path_entry.patient), (self.pathologist, self.order.patient))
+        self.assertEqual(path_entry.details, f"Order #{self.order.pk}")
+
+    def test_pathologist_cannot_validate_before_the_technician(self):
+        response = self.validate(self.pathologist)
+        self.assertRedirects(response, reverse("order_detail", args=[self.order.pk]))
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, TestOrder.Status.COMPLETED)
+        messages = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertIn(f"Order #{self.order.pk} needs the technician to validate it first.", messages)
+
+    def test_technician_cannot_validate_twice(self):
+        self.validate(self.tech)
+        self.validate(self.tech)
+        self.assertEqual(ActivityLog.objects.filter(action="results_tech_validated").count(), 1)
+
+    def test_pending_order_cannot_be_validated(self):
+        order = make_collected_order(["BMP", "CBC"])
+        import_results(bmp_lines(order.pk), self.tech)
+        self.client.force_login(self.tech)
+        self.client.post(reverse("order_validate", args=[order.pk]))
+        order.refresh_from_db()
+        self.assertEqual(order.status, TestOrder.Status.PENDING)
+        self.assertIsNone(order.tech_validated_at)
+
+    def test_other_roles_are_forbidden(self):
+        for role in (User.Role.LAB_MANAGER, User.Role.CASHIER, User.Role.SPECIMEN_COLLECTOR):
+            with self.subTest(role=role):
+                self.client.force_login(make_user(role))
+                response = self.client.post(reverse("order_validate", args=[self.order.pk]))
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(self.client.get(reverse("validation_queue")).status_code, 403)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, TestOrder.Status.COMPLETED)
+
+    def test_validate_needs_post(self):
+        self.client.force_login(self.tech)
+        self.assertEqual(self.client.get(reverse("order_validate", args=[self.order.pk])).status_code, 405)
+
+
+class ValidationPagesTests(TestCase):
+    """SXFT-119: the queue shows each role its step, and the order page shows who validated."""
+
+    def setUp(self):
+        self.tech = make_user(User.Role.TECHNICIAN)
+        self.pathologist = make_user(User.Role.PATHOLOGIST)
+
+    def test_technician_queue_lists_completed_orders_only(self):
+        completed = make_completed_order()
+        pending = make_collected_order()
+        self.client.force_login(self.tech)
+        orders = list(self.client.get(reverse("validation_queue")).context["orders"])
+        self.assertEqual(orders, [completed])
+        self.assertNotIn(pending, orders)
+
+    def test_pathologist_queue_lists_technician_validated_orders_only(self):
+        waiting = make_completed_order()
+        make_completed_order()
+        TestOrder.objects.filter(pk=waiting.pk).update(
+            status=TestOrder.Status.TECH_VALIDATED, tech_validated_by=self.tech, tech_validated_at=timezone.now()
+        )
+        self.client.force_login(self.pathologist)
+        response = self.client.get(reverse("validation_queue"))
+        self.assertEqual([o.pk for o in response.context["orders"]], [waiting.pk])
+        self.assertContains(response, "technician")
+
+    def test_critical_orders_come_first(self):
+        normal = make_completed_order()
+        critical = make_completed_order(potassium="7.2")
+        self.client.force_login(self.tech)
+        response = self.client.get(reverse("validation_queue"))
+        self.assertEqual([o.pk for o in response.context["orders"]], [critical.pk, normal.pk])
+        self.assertContains(response, "Critical value")
+
+    def test_order_page_shows_button_only_at_your_step(self):
+        order = make_completed_order()
+        url = reverse("order_detail", args=[order.pk])
+        self.client.force_login(self.tech)
+        self.assertContains(self.client.get(url), "Validate results</button>")
+        self.client.force_login(self.pathologist)
+        self.assertNotContains(self.client.get(url), "Validate results</button>")
+
+    def test_order_page_shows_results_and_who_validated(self):
+        order = make_completed_order()
+        TestOrder.objects.filter(pk=order.pk).update(
+            status=TestOrder.Status.VALIDATED,
+            tech_validated_by=self.tech, tech_validated_at=timezone.now(),
+            validated_by=self.pathologist, validated_at=timezone.now(),
+        )
+        self.client.force_login(self.tech)
+        response = self.client.get(reverse("order_detail", args=[order.pk]))
+        self.assertContains(response, "Validated")
+        self.assertContains(response, "Glucose")
+        self.assertContains(response, "pathologist1")
+        self.assertNotContains(response, "Validate results</button>")
+
+    def test_navbar_link_for_technician_and_pathologist_only(self):
+        for user, shown in ((self.tech, True), (self.pathologist, True), (make_user(User.Role.CASHIER), False)):
+            with self.subTest(role=user.role):
+                self.client.force_login(user)
+                response = self.client.get(reverse("order_list"))
+                if shown:
+                    self.assertContains(response, reverse("validation_queue"))
+                else:
+                    self.assertNotContains(response, reverse("validation_queue"))
+
+
+class CriticalValueTests(TestCase):
+    """SXFT-120: critical limits on top of the normal high and low flags."""
+
+    def test_critical_flags_past_the_limits(self):
+        potassium = BMPResult.analyte_for("K")
+        self.assertEqual(potassium.flag(Decimal("2.4")), "LL")
+        self.assertEqual(potassium.flag(Decimal("3.0")), "L")
+        self.assertEqual(potassium.flag(Decimal("4.0")), "")
+        self.assertEqual(potassium.flag(Decimal("6.0")), "H")
+        self.assertEqual(potassium.flag(Decimal("7.1")), "HH")
+
+    def test_value_at_the_limit_is_not_critical(self):
+        hemoglobin = CBCResult.analyte_for("HGB")
+        self.assertEqual(hemoglobin.flag(Decimal("7.0")), "L")
+        self.assertEqual(hemoglobin.flag(Decimal("6.9")), "LL")
+
+    def test_analytes_without_a_critical_limit_only_get_high_or_low(self):
+        ldl = LipidResult.analyte_for("LDL")
+        self.assertEqual(ldl.flag(Decimal("400")), "H")
+        self.assertEqual(ldl.critical_display(), "")
+        self.assertEqual(LipidResult.analyte_for("TRIG").flag(Decimal("1200")), "HH")
+
+    def test_critical_display(self):
+        self.assertEqual(BMPResult.analyte_for("K").critical_display(), "< 2.5 or > 6.5")
+        self.assertEqual(LipidResult.analyte_for("TRIG").critical_display(), "> 1000")
+
+    def test_result_and_order_know_about_critical_values(self):
+        normal = make_completed_order()
+        critical = make_completed_order(potassium="7.2")
+        self.assertFalse(normal.has_critical())
+        self.assertTrue(critical.has_critical())
+        rows = BMPResult.objects.get(order=critical).critical_rows()
+        self.assertEqual([(a.test_id, flag) for a, _, flag in rows], [("K", "HH")])
+
+    def test_upload_shows_and_logs_critical_values(self):
+        tech = make_user(User.Role.TECHNICIAN)
+        order = make_collected_order()
+        self.client.force_login(tech)
+        response = self.client.post(
+            reverse("result_upload"),
+            {"file": SimpleUploadedFile("k.txt", bmp_lines(order.pk, potassium="7.2").encode())},
+        )
+        self.assertContains(response, "Critical high")
+        self.assertContains(response, "table-danger")
+        entry = ActivityLog.objects.get(action="critical_result")
+        self.assertEqual(entry.patient, order.patient)
+        self.assertEqual(entry.details, f"Order #{order.pk}, BMP: K 7.2 mmol/L (critical high)")
+
+    def test_normal_upload_logs_no_critical_entry(self):
+        self.client.force_login(make_user(User.Role.TECHNICIAN))
+        order = make_collected_order()
+        self.client.post(reverse("result_upload"), {"file": SimpleUploadedFile("ok.txt", bmp_lines(order.pk).encode())})
+        self.assertFalse(ActivityLog.objects.filter(action="critical_result").exists())
+
+    def test_pathologist_log_lists_the_critical_values(self):
+        order = make_completed_order(potassium="7.2")
+        TestOrder.objects.filter(pk=order.pk).update(status=TestOrder.Status.TECH_VALIDATED)
+        self.client.force_login(make_user(User.Role.PATHOLOGIST))
+        self.client.post(reverse("order_validate", args=[order.pk]))
+        entry = ActivityLog.objects.get(action="results_validated")
+        self.assertEqual(entry.details, f"Order #{order.pk}, critical: K 7.20 mmol/L")
+
+    def test_patient_page_shows_critical_label(self):
+        order = make_completed_order(potassium="1.9")
+        self.client.force_login(make_user(User.Role.TECHNICIAN))
+        response = self.client.get(reverse("patient_detail", args=[order.patient.pk]))
+        self.assertContains(response, "Critical low")

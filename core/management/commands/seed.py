@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from core.models import User
 from inventory.models import StockLot, SupplyItem
-from lab.models import Patient, TestOrder, TestType
+from lab.models import PANEL_MODELS, Patient, Sample, TestOrder, TestType
 
 # Shared password for every seeded staff account (stored hashed via set_password).
 SEED_PASSWORD = "TestPass123!"
@@ -96,12 +96,62 @@ def seed_orders():
             insurance_provider=patient.insurance_provider,
             insurance_policy_number=patient.insurance_policy_number,
             entered_by=staff[i % len(staff)],
-            status=TestOrder.Status.COMPLETED if i % 5 == 0 else TestOrder.Status.PENDING,
         )
         # One to three tests per order; created_at is set on create, so move it back afterwards.
         order.tests.set(test_types[: i % len(test_types) + 1])
         TestOrder.objects.filter(pk=order.pk).update(created_at=now - timedelta(hours=23 * (ORDER_COUNT - i)))
     return ORDER_COUNT
+
+
+# Orders (by position, oldest first) that get a collected sample and results, and the step each one is at.
+# Orders 1 to 10 are left alone because the files in sample_data/ use them.
+RESULT_ORDERS = [
+    (10, TestOrder.Status.COMPLETED),
+    (15, TestOrder.Status.COMPLETED),
+    (20, TestOrder.Status.TECH_VALIDATED),
+    (25, TestOrder.Status.VALIDATED),
+]
+
+# Normal values for each panel. The first result order gets a critical potassium instead.
+NORMAL_VALUES = {
+    "BMP": {"glucose": "92", "sodium": "140", "potassium": "4.1"},
+    "CBC": {"wbc": "7.2", "hemoglobin": "14.1", "platelets": "250"},
+    "LIPID": {"total_cholesterol": "185", "hdl": "55", "ldl": "110", "triglycerides": "130"},
+}
+CRITICAL_POTASSIUM = "7.1"
+
+
+def seed_results():
+    """Give a few orders a sample and results at each validation step (SXFT-119). Skips orders that have a sample."""
+    orders = list(TestOrder.objects.order_by("created_at", "pk"))
+    collector = User.objects.get(username="collector1")
+    tech = User.objects.get(username="tech1")
+    pathologist = User.objects.get(username="pathologist1")
+    created = 0
+    for position, status in RESULT_ORDERS:
+        if position >= len(orders):
+            continue
+        order = orders[position]
+        if Sample.objects.filter(order=order).exists():
+            continue
+        measured = order.created_at + timedelta(hours=2)
+        Sample.objects.create(
+            order=order, sample_type=Sample.SampleType.BLOOD,
+            collected_by=collector, collected_at=order.created_at + timedelta(hours=1),
+        )
+        for test in order.tests.all():
+            values = dict(NORMAL_VALUES[test.code])
+            if test.code == "BMP" and created == 0:
+                values["potassium"] = CRITICAL_POTASSIUM
+            PANEL_MODELS[test.code].objects.create(order=order, performed_by=tech, measured_at=measured, **values)
+        fields = {"status": status}
+        if status in (TestOrder.Status.TECH_VALIDATED, TestOrder.Status.VALIDATED):
+            fields.update(tech_validated_by=tech, tech_validated_at=measured + timedelta(hours=1))
+        if status == TestOrder.Status.VALIDATED:
+            fields.update(validated_by=pathologist, validated_at=measured + timedelta(hours=2))
+        TestOrder.objects.filter(pk=order.pk).update(**fields)
+        created += 1
+    return created
 
 
 # Fake deliveries: (supply item name, lot number, quantity, days until expiry).
@@ -168,10 +218,11 @@ class Command(BaseCommand):
             patients_created += created
 
         orders_created = seed_orders()
+        results_created = seed_results()
         lots_created = seed_stock()
 
         self.stdout.write(self.style.SUCCESS(
             f"Seed complete: {len(STAFF_USERS)} users, {len(PATIENTS)} patients "
-            f"({users_created} users, {patients_created} patients, {orders_created} orders and "
-            f"{lots_created} stock lots newly created)"
+            f"({users_created} users, {patients_created} patients, {orders_created} orders, "
+            f"{results_created} orders with results and {lots_created} stock lots newly created)"
         ))

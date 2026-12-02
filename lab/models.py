@@ -89,10 +89,13 @@ class TestOrder(models.Model):
         WALK_IN = "walk_in", "Walk-in"
         PHONE_IN = "phone_in", "Phone-in"
 
-    # Where the order stands. "Validated" joins this list with pathologist approval (SXFT-28).
+    # Where the order stands (SXFT-119). Pending -> Completed (all results in)
+    # -> Technician validated -> Validated (pathologist approved, released to the patient portal).
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         COMPLETED = "completed", "Completed"
+        TECH_VALIDATED = "tech_validated", "Technician validated"
+        VALIDATED = "validated", "Validated"
 
     # PROTECT: patients are soft-deleted, so this only stops a hard delete from wiping order history.
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="orders")
@@ -128,6 +131,26 @@ class TestOrder(models.Model):
     # One of the Status choices above.
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
 
+    # Technician who checked the results first, and when. Empty until then.
+    tech_validated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="tech_validated_orders",
+    )
+    tech_validated_at = models.DateTimeField(null=True, blank=True)
+
+    # Pathologist who approved the results after the technician, and when. Empty until then.
+    validated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="validated_orders",
+    )
+    validated_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         # Newest first, which is how the order list shows them.
         ordering = ["-created_at"]
@@ -138,6 +161,25 @@ class TestOrder(models.Model):
     def save(self, *args, **kwargs):
         self.physician_license_id = self.physician_license_id.strip().upper()
         super().save(*args, **kwargs)
+
+    def panel_results(self):
+        """The saved results for this order, one per panel, in BMP, CBC, LIPID order."""
+        results = []
+        for model in PANEL_MODELS.values():
+            result = model.objects.filter(order=self).first()
+            if result:
+                results.append(result)
+        return results
+
+    def has_all_results(self):
+        """True when every test on the order has a saved result."""
+        codes = set(self.tests.values_list("code", flat=True))
+        saved = {result.TEST_CODE for result in self.panel_results()}
+        return bool(codes) and codes <= saved
+
+    def has_critical(self):
+        """True when any saved result has a critical value."""
+        return any(result.has_critical() for result in self.panel_results())
 
 
 class Sample(models.Model):
@@ -202,17 +244,35 @@ class Sample(models.Model):
         super().save(*args, **kwargs)
 
 
-class Analyte:
-    """One measured value on a panel: its machine Test ID, model field, units and normal range."""
+def to_decimal(value):
+    return None if value is None else Decimal(str(value))
 
-    def __init__(self, test_id, field, label, units, low=None, high=None):
+
+# What each flag means, for pages and logs. LL and HH are critical (SXFT-120).
+FLAG_LABELS = {
+    "": "Normal",
+    "L": "Low",
+    "H": "High",
+    "LL": "Critical low",
+    "HH": "Critical high",
+}
+
+
+class Analyte:
+    """One measured value on a panel: its machine Test ID, model field, units, normal range and critical limits."""
+
+    def __init__(self, test_id, field, label, units, low=None, high=None, critical_low=None, critical_high=None):
         self.test_id = test_id
         self.field = field
         self.label = label
         self.units = units
         # Normal range, inclusive. None means no limit on that side (e.g. HDL has no upper limit).
-        self.low = None if low is None else Decimal(str(low))
-        self.high = None if high is None else Decimal(str(high))
+        self.low = to_decimal(low)
+        self.high = to_decimal(high)
+        # Critical limits: past these the value is dangerous and the pathologist must see it.
+        # None means that side has no critical limit.
+        self.critical_low = to_decimal(critical_low)
+        self.critical_high = to_decimal(critical_high)
 
     def range_display(self):
         if self.low is None:
@@ -221,8 +281,21 @@ class Analyte:
             return f"≥ {self.low}"
         return f"{self.low}–{self.high}"
 
+    def critical_display(self):
+        """Critical limits as text, e.g. "< 2.5 or > 6.5". Empty when there are none."""
+        parts = []
+        if self.critical_low is not None:
+            parts.append(f"< {self.critical_low}")
+        if self.critical_high is not None:
+            parts.append(f"> {self.critical_high}")
+        return " or ".join(parts)
+
     def flag(self, value):
-        """'L' below the normal range, 'H' above it, '' inside it."""
+        """'LL' or 'HH' past a critical limit, 'L' below the normal range, 'H' above it, '' inside it."""
+        if self.critical_low is not None and value < self.critical_low:
+            return "LL"
+        if self.critical_high is not None and value > self.critical_high:
+            return "HH"
         if self.low is not None and value < self.low:
             return "L"
         if self.high is not None and value > self.high:
@@ -277,15 +350,22 @@ class PanelResult(models.Model):
         """(analyte, value, flag) for each value, for templates and reports."""
         return [(a, getattr(self, a.field), a.flag(getattr(self, a.field))) for a in self.ANALYTES]
 
+    def critical_rows(self):
+        """The rows with a critical value (flag LL or HH)."""
+        return [row for row in self.rows() if row[2] in ("LL", "HH")]
+
+    def has_critical(self):
+        return bool(self.critical_rows())
+
 
 class BMPResult(PanelResult):
     """Basic metabolic panel from the chemistry analyzer."""
 
     TEST_CODE = "BMP"
     ANALYTES = [
-        Analyte("GLU", "glucose", "Glucose", "mg/dL", 70, 99),
-        Analyte("NA", "sodium", "Sodium", "mmol/L", 135, 145),
-        Analyte("K", "potassium", "Potassium", "mmol/L", 3.5, 5.0),
+        Analyte("GLU", "glucose", "Glucose", "mg/dL", 70, 99, critical_low=40, critical_high=500),
+        Analyte("NA", "sodium", "Sodium", "mmol/L", 135, 145, critical_low=120, critical_high=160),
+        Analyte("K", "potassium", "Potassium", "mmol/L", 3.5, 5.0, critical_low=2.5, critical_high=6.5),
     ]
 
     glucose = result_value_field()
@@ -298,9 +378,9 @@ class CBCResult(PanelResult):
 
     TEST_CODE = "CBC"
     ANALYTES = [
-        Analyte("WBC", "wbc", "White blood cells", "10^3/µL", 4.5, 11.0),
-        Analyte("HGB", "hemoglobin", "Hemoglobin", "g/dL", 12.0, 17.5),
-        Analyte("PLT", "platelets", "Platelets", "10^3/µL", 150, 450),
+        Analyte("WBC", "wbc", "White blood cells", "10^3/µL", 4.5, 11.0, critical_low=2.0, critical_high=30.0),
+        Analyte("HGB", "hemoglobin", "Hemoglobin", "g/dL", 12.0, 17.5, critical_low=7.0, critical_high=20.0),
+        Analyte("PLT", "platelets", "Platelets", "10^3/µL", 150, 450, critical_low=20, critical_high=1000),
     ]
 
     wbc = result_value_field()
@@ -316,7 +396,7 @@ class LipidResult(PanelResult):
         Analyte("CHOL", "total_cholesterol", "Total cholesterol", "mg/dL", high=199),
         Analyte("HDL", "hdl", "HDL cholesterol", "mg/dL", low=40),
         Analyte("LDL", "ldl", "LDL cholesterol", "mg/dL", high=99),
-        Analyte("TRIG", "triglycerides", "Triglycerides", "mg/dL", high=149),
+        Analyte("TRIG", "triglycerides", "Triglycerides", "mg/dL", high=149, critical_high=1000),
     ]
 
     total_cholesterol = result_value_field()

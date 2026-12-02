@@ -18,6 +18,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import PANEL_MODELS, Sample, TestOrder
+from .validation import mark_completed_if_done
 
 # Test ID -> the panel model it belongs to, e.g. "GLU" -> BMPResult.
 PANEL_FOR_TEST_ID = {
@@ -100,6 +101,7 @@ def import_results(text, user):
     Anything else is rejected and left out; the rest of the file is still saved.
 
     Importing doesn't change inventory: supplies are taken when the sample is collected (SXFT-97).
+    Once every test on an order has a result, the order moves to Completed (SXFT-119).
     """
     report = ImportReport()
 
@@ -124,6 +126,7 @@ def import_results(text, user):
         try:
             with transaction.atomic():
                 result = _save_panel(barcode, panel, lines, user)
+                mark_completed_if_done(result.order)
         except ParseError as error:
             report.rejected.append((where, str(error)))
             patient = getattr(error, "patient", None)

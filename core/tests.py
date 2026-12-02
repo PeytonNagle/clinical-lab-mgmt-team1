@@ -16,7 +16,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from lab.models import Patient
+from lab.models import Patient, TestOrder
 
 from .models import ActivityLog, User, LabInfo
 from .utils import log_event, notify_lab_managers
@@ -43,6 +43,20 @@ class SeedCommandTests(TestCase):
         self.assertEqual(User.objects.filter(username__in=seeded).count(), 5)
         self.assertEqual(User.objects.count(), 5)
         self.assertEqual(Patient.objects.count(), 10)
+
+    def test_seed_puts_orders_at_each_validation_step(self):
+        call_command("seed", stdout=StringIO())
+        call_command("seed", stdout=StringIO())
+
+        statuses = list(TestOrder.objects.exclude(status=TestOrder.Status.PENDING).values_list("status", flat=True))
+        self.assertEqual(sorted(statuses), ["completed", "completed", "tech_validated", "validated"])
+        validated = TestOrder.objects.get(status=TestOrder.Status.VALIDATED)
+        self.assertEqual(validated.validated_by.username, "pathologist1")
+        self.assertEqual(validated.tech_validated_by.username, "tech1")
+        self.assertEqual(sum(order.has_critical() for order in TestOrder.objects.all()), 1)
+        # Orders 1 to 10 are used by sample_data/, so they get no results.
+        for order in TestOrder.objects.order_by("created_at", "pk")[:10]:
+            self.assertEqual(order.panel_results(), [])
 
 
 class BaseTemplateTests(TestCase):

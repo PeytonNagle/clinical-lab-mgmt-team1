@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Validate results | CLMS{% endblock %}
+
+{% block content %}
+    <h1 class="h3 mb-1">Validate results</h1>
+    <p class="text-muted mb-3">
+        {% if user.role == "technician" %}
+            Orders with all their results in. Check them, then validate so the pathologist can approve them.
+        {% else %}
+            Orders the technician has validated. Your validation releases the results to the patient and the ordering physician.
+        {% endif %}
+        Orders with a critical value are listed first.
+    </p>
+
+    <div class="card shadow-sm">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Order</th>
+                        <th>Placed</th>
+                        <th>Patient</th>
+                        <th>Tests</th>
+                        {% if user.role == "pathologist" %}<th>Technician validated</th>{% endif %}
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for order in orders %}
+                        <tr{% if order.critical %} class="table-danger"{% endif %}>
+                            <td>
+                                <a href="{% url 'order_detail' order.pk %}">#{{ order.pk }}</a>
+                                {% if order.critical %}<span class="badge text-bg-danger ms-1">Critical value</span>{% endif %}
+                            </td>
+                            <td>{{ order.created_at|date:"M j, Y, g:i a" }}</td>
+                            <td>{{ order.patient }}</td>
+                            <td>{% for test in order.tests.all %}{{ test.code }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+                            {% if user.role == "pathologist" %}
+                                <td>
+                                    {{ order.tech_validated_by.get_full_name|default:order.tech_validated_by.username }},
+                                    {{ order.tech_validated_at|date:"M j, g:i a" }}
+                                </td>
+                            {% endif %}
+                            <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'order_detail' order.pk %}">Review</a></td>
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="6" class="text-center text-muted py-4">Nothing to validate right now.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endblock %}

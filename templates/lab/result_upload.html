@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load lab_results %}
 
 {% block title %}Upload results | CLMS{% endblock %}
 
@@ -41,6 +42,7 @@
             <div class="card shadow-sm mb-3">
                 <div class="card-header">
                     Order {{ result.order_id }} &middot; {{ result.patient }} &middot; {{ result.TEST_CODE }}
+                    {% if result.has_critical %}<span class="badge text-bg-danger ms-1">Critical value</span>{% endif %}
                 </div>
                 <table class="table table-sm mb-0 align-middle">
                     <thead>
@@ -48,12 +50,12 @@
                     </thead>
                     <tbody>
                         {% for analyte, value, flag in result.rows %}
-                            <tr{% if flag %} class="table-warning"{% endif %}>
+                            <tr class="{{ flag|flag_row_class }}">
                                 <td>{{ analyte.label }}</td>
                                 <td>{{ value }}</td>
                                 <td>{{ analyte.units }}</td>
                                 <td>{{ analyte.range_display }}</td>
-                                <td>{% if flag == "L" %}Low{% elif flag == "H" %}High{% endif %}</td>
+                                <td>{% if flag %}{{ flag|flag_label }}{% endif %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

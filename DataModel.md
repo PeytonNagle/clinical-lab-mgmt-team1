@@ -11,6 +11,7 @@ erDiagram
 
     %% lab
     User ||--o{ TestOrder : "enters"
+    User |o--o{ TestOrder : "validates"
     Patient ||--o{ TestOrder : "has"
     TestOrder }o--|{ TestType : "requests"
     TestOrder ||--o| Sample : "tube"
@@ -93,7 +94,11 @@ erDiagram
         string insurance_policy_number
         int entered_by_id FK
         datetime created_at
-        string status "pending or completed"
+        string status "pending, completed, tech_validated or validated"
+        int tech_validated_by_id FK "optional, technician"
+        datetime tech_validated_at "empty until the technician validates"
+        int validated_by_id FK "optional, pathologist"
+        datetime validated_at "empty until the pathologist validates"
     }
 
     Sample {
@@ -171,7 +176,8 @@ erDiagram
 - **Apps:** `User`, `ActivityLog` and `LabInfo` are in `core`. `Patient`, `TestType`, `TestOrder`, `Sample` and the three result models are in `lab`. `SupplyItem`, `StockLot` and `TestSupply` are in `inventory`.
 - **Django's own tables** are left out: `Group`, `Permission`, `ContentType`, `LogEntry` (admin log), `Session` and `django_migrations`. The app controls access with `User.role` (`core/decorators.py`), not groups or permissions.
 - **No link between `User` and `Patient`.** `User.role = patient` is for a future patient login (SXFT-29). Patient records created by staff are not accounts.
-- **Result models** share their fields through the abstract `PanelResult` base, which has no table of its own. Each order has at most one result per panel.
+- **Result models** share their fields through the abstract `PanelResult` base, which has no table of its own. Each order has at most one result per panel. Normal ranges and critical limits are in code (`ANALYTES`), not in the database.
+- **Order status:** `pending` until every test has a result, then `completed`. The technician validates (`tech_validated`), then the pathologist (`validated`). Only `validated` results are released.
 - **`TestOrder.tests`** is many-to-many, stored in the hidden join table `lab_testorder_tests`. `TestType` and `TestSupply` rows are seeded by migrations.
 - **`LabInfo`** always saves as row 1, so there is only ever one.
 - **Deletes:** links to `Patient`, `User`, `TestOrder` (from results) and `SupplyItem` are protected, so those rows can't be hard-deleted while something points at them. Patients and supply items are soft-deleted (`is_active`) instead. A `Sample` is deleted with its order, and `TestSupply` rows go with their test type. `ActivityLog` and `Sample` keep their row and empty the user or patient link if that row is removed.

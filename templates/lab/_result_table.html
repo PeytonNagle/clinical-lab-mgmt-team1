@@ -1,0 +1,28 @@
+{% load lab_results %}
+{# One panel's values with their flags. Critical rows are red (SXFT-120). #}
+<div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+        <thead>
+            <tr>
+                <th>Test</th>
+                <th>Value</th>
+                <th>Units</th>
+                <th>Reference range</th>
+                <th>Critical if</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for analyte, value, flag in result.rows %}
+                <tr class="{{ flag|flag_row_class }}">
+                    <td>{{ analyte.label }}</td>
+                    <td>{{ value }}</td>
+                    <td>{{ analyte.units }}</td>
+                    <td>{{ analyte.range_display }}</td>
+                    <td>{{ analyte.critical_display|default:"&mdash;" }}</td>
+                    <td>{% if flag == "LL" or flag == "HH" %}<strong>{{ flag|flag_label }}</strong>{% else %}{{ flag|flag_label }}{% endif %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

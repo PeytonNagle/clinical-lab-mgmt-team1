@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load lab_results %}
 
 {% block title %}Orders | CLMS{% endblock %}
 
@@ -35,7 +36,7 @@
                             </td>
                             <td>{{ order.get_source_display }}</td>
                             <td>
-                                <span class="badge text-bg-{% if order.status == 'completed' %}success{% else %}warning{% endif %}">{{ order.get_status_display }}</span>
+                                <span class="badge text-bg-{{ order.status|status_color }}">{{ order.get_status_display }}</span>
                             </td>
                         </tr>
                     {% empty %}
