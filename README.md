@@ -2,36 +2,51 @@
 
 SFWE 403 semester project, Group 1. Django + PostgreSQL + Bootstrap.
 
+## Features
+
+- **Staff accounts and login**: seven roles, forced password change on first login, lockout after five wrong passwords with an email to the lab managers, and an activity log of who did what.
+- **Patients and orders**: create, search, edit and remove patients; place test orders (BMP, CBC, lipid panel) with the patient's insurance; full order and result history per patient.
+- **Samples**: collectors collect the sample and print a barcode label once; only the lab manager can reprint. Collecting is blocked when a test's supplies are out of stock or expired, and takes the supplies from stock.
+- **Results**: technicians upload machine result files. Values outside the normal range are flagged high or low, and values past a critical limit are flagged critical.
+- **Validation**: the technician validates the results, then the pathologist. Each step records who and when. Only validated results are released.
+- **Inventory**: supply items and lots with expiry dates, low-stock and expiry alerts, reorders, and an emailed alert summary for the lab managers.
+- **Billing**: the cashier checks out an order (cash, debit or credit) and prints a receipt.
+- **Reports**: financial, inventory and operational reports for a date range.
+
 ## Run locally
 
 ```sh
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate          # Windows (Git Bash): source .venv/Scripts/activate
 pip install -r requirements.txt
 # Once per machine: your own secret key (never share or commit it) and debug mode
 python -c "import secrets; print(f'\nSECRET_KEY={secrets.token_urlsafe(50)}\nDEBUG=True')" >> .env
 python manage.py migrate
-python manage.py seed      # fake users, patients, orders and stock; safe to re-run
+python manage.py seed      # fake users, patients, orders, results and stock; safe to re-run
 python manage.py runserver # http://127.0.0.1:8000/
 ```
+
+Without `DATABASE_URL` in `.env` the app uses a local SQLite file, which is fine for testing. To use PostgreSQL, set `DATABASE_URL` as in `.env.example`.
+
+Run the tests with `python manage.py test`.
 
 ### Test logins
 
 Created by `seed`. **Fake and for local testing only. Never run `seed` on a shared or deployed server.**
 Every account uses the password `TestPass123!`.
 
-| Username       | Role               |
-| -------------- | ------------------ |
-| `manager1`     | Lab manager (can also open `/admin/`) |
-| `collector1`   | Specimen collector |
-| `tech1`        | Technician         |
-| `pathologist1` | Pathologist        |
-| `cashier1`     | Cashier            |
+| Username       | Role               | Try this                                                        |
+| -------------- | ------------------ | --------------------------------------------------------------- |
+| `manager1`     | Lab manager (can also open `/admin/`) | Inventory, alerts, reorders, reports, staff accounts, locked accounts |
+| `collector1`   | Specimen collector | Collect samples and print labels                                 |
+| `tech1`        | Technician         | Upload results, then **Validate results**                       |
+| `pathologist1` | Pathologist        | **Validate results** after the technician                       |
+| `cashier1`     | Cashier            | Check out an order and print the receipt                        |
 
 - To add users in `/admin/`, first make `manager1` a superuser (one time; survives re-seeding):
   `python manage.py shell -c "from core.models import User; User.objects.filter(username='manager1').update(is_superuser=True)"`
 - Seeded users skip the first-login password change. To test it, add a new user in `/admin/`.
-- No patient or provider users are seeded. Add one in `/admin/` if you need one.
+- No patient or provider users are seeded yet. Add one in `/admin/` if you need one.
 
 ### Set up a new lab
 
@@ -67,8 +82,8 @@ To see them in an inbox, each person makes their own free [Mailtrap](https://mai
    EMAIL_HOST_PASSWORD=<password>
    ```
 
-3. Check it: `python manage.py sendtestemail manager1@example.com` should land in your sandbox. Seeded managers have no email, so set one in `/admin/` to receive lockout emails.
-4. Restart `runserver`. Lockout emails now show up in your sandbox.
+3. Check it: `python manage.py sendtestemail manager1@example.com` should land in your sandbox. Seeded users get `<username>@example.com`, so `manager1` receives the lab manager emails.
+4. Restart `runserver`. Lockout and inventory alert emails now show up in your sandbox.
 
 `CERTIFICATE_VERIFY_FAILED`? Python from python.org needs its certificates installed once: `open "/Applications/Python 3.13/Install Certificates.command"`.
 
@@ -117,7 +132,8 @@ Every page requires login except the login page.
 | `/patients/<id>/remove/` | Remove (deactivate) a patient: lab manager, specimen collector, or cashier |
 | `/orders/`         | Order list, newest first, 25 per page; any staff role. Also linked in the navbar |
 | `/orders/new/`     | Place a test order, with insurance filled in from the patient (any staff role) |
-| `/orders/<id>/`    | Order detail: patient, physician, insurance and tests                |
+| `/orders/<id>/`    | Order detail: patient, physician, insurance, tests, results and who validated them. **Validate results** button for the technician or pathologist whose turn it is |
+| `/orders/<id>/validate/` | Validate the order's results (POST only, technician then pathologist) |
 | `/orders/<id>/checkout/` | Take payment for an order: amount and cash, debit or credit (cashier). **Check out** button on the order page |
 | `/receipts/<id>/`  | Printable receipt with lab info and a signature line (cashier, lab manager) |
 | `/lab/collect/` | Collect samples (collector, lab manager). Also in the navbar |
@@ -126,11 +142,16 @@ Every page requires login except the login page.
 | `/staff/register/` | Create a staff account (lab manager only)                            |
 | `/accounts/locked/` | Locked accounts, with an Unlock button for each (lab manager only). Also linked in the navbar |
 | `/results/upload/` | Upload a machine result `.txt` file (technician). Format and Test IDs: top of `lab/importer.py` |
+| `/results/validate/` | Orders waiting for your validation, critical ones first (technician, pathologist). Also linked in the navbar |
 | `/inventory/`      | Supply list with stock left and next expiry (lab manager). Also linked in the navbar |
 | `/inventory/new/`  | Add a supply item (lab manager)                                      |
 | `/inventory/<id>/` | One item's lots, soonest expiry first, and which tests use it. Edit, remove and receive from here |
 | `/inventory/<id>/receive/` | Receive a delivery: lot number, quantity and expiry (lab manager) |
 | `/inventory/lots/<id>/edit/` | Correct a lot after a stock count (lab manager)            |
+| `/inventory/<id>/reorder/` | Reorder a low item (lab manager). **Reorder** button in the alert panel |
+| `/inventory/reorders/` | Open and received reorders; receive a reorder as a new lot (lab manager) |
+| `/inventory/alerts/email/` | Email the alert summary to every lab manager now (POST only). **Email alert summary** button on the inventory page |
+| `/lab-info/`      | Lab name, address, phone, hours and the low-stock percent (lab manager). Also linked in the navbar |
 | `/reports/`       | Reports your role can open (lab manager, technician). Also linked in the navbar |
 | `/reports/financial/` | Purchases in a date range with totals by payment type (lab manager) |
 | `/reports/inventory/` | Stock levels today, plus units received, used, adjusted and removed in a date range (lab manager) |
@@ -143,11 +164,20 @@ Every page requires login except the login page.
 - Only the lab manager can reprint, and must give a reason.
 - Prints and reprints (with reason) are in the activity log.
 
+## Results and validation
+
+- A result file is only accepted for an order whose sample has been collected. Once every test on an order has a result, the order is **Completed**.
+- The technician opens **Validate results**, reviews the order and validates it: **Technician validated**. Then the pathologist validates it: **Validated**. Each step saves who and when, and goes in the activity log.
+- Only **Validated** results are released to the patient and the ordering physician.
+- Values outside the normal range are flagged **Low** or **High** (yellow). Values past a critical limit, such as potassium over 6.5 mmol/L, are flagged **Critical low** or **Critical high** (red), logged on upload, and listed first in the validation queue. The limits are on each panel's `ANALYTES` in `lab/models.py`.
+- `seed` puts four orders at different steps: two **Completed** (one with a critical potassium), one **Technician validated** and one **Validated**. Orders 1 to 10 have no results, so the files in `sample_data/` still upload.
+
 ## Inventory and supply checks
 
-- `seed` adds fake lots. The hematology reagent pack has no stock, so **Run test** on a CBC sample reports it out of stock. One BMP cartridge lot is expired.
-- Result uploads take stock soonest-expiring first. If stock is short, the result is still saved and a warning shows on the upload page only (not logged).
-- **Run test** only warns; it doesn't block anything later. The block is logged only when the collector clicks **Run test** on the check page.
+- `seed` adds fake lots. The hematology reagent pack has no stock, so collecting a CBC sample is blocked. One BMP cartridge lot is expired.
+- Collecting a sample takes its tests' supplies from stock, soonest-expiring first. Uploading results doesn't change stock.
+- An item is low when its usable stock is under the low-stock percent (20% by default, set on **Lab info**). Lots expiring within 30 days are listed too. Both show in the alert panel on the inventory page.
+- To email the alert summary to every lab manager, click **Email alert summary** on the inventory page, or run `python manage.py email_inventory_alerts` (for example once a day from cron or Windows Task Scheduler). Nothing is sent when there are no alerts.
 - A superuser sets test supplies in `/admin/` under **Test supplies**.
 
 ## Rules

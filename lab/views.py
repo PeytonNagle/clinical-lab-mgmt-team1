@@ -15,8 +15,9 @@ from core.utils import log_event
 from .barcodes import barcode_svg
 from .forms import CollectSampleForm, LabelReprintForm, PatientForm, ResultUploadForm, TestOrderForm
 from .importer import import_results
-from .models import PANEL_MODELS, Patient, Sample, TestOrder
+from .models import FLAG_LABELS, PANEL_MODELS, Patient, Sample, TestOrder
 from .phone import phone_digits
+from .validation import CannotValidate, validate_results
 
 from django.core.exceptions import PermissionDenied
 from inventory.models import StockLot, TestSupply
@@ -148,10 +149,59 @@ def order_list(request):
     return render(request, "lab/order_list.html", {"page": page})
 
 
+# Which order status each role validates from (SXFT-119).
+VALIDATES_FROM = {
+    User.Role.TECHNICIAN: TestOrder.Status.COMPLETED,
+    User.Role.PATHOLOGIST: TestOrder.Status.TECH_VALIDATED,
+}
+
+
 @role_required(*STAFF_ROLES)
 def order_detail(request, pk):
-    orders = TestOrder.objects.select_related("patient", "entered_by").prefetch_related("tests")
-    return render(request, "lab/order_detail.html", {"order": get_object_or_404(orders, pk=pk)})
+    orders = TestOrder.objects.select_related(
+        "patient", "entered_by", "tech_validated_by", "validated_by"
+    ).prefetch_related("tests")
+    order = get_object_or_404(orders, pk=pk)
+    can_validate = VALIDATES_FROM.get(request.user.role) == order.status
+    return render(
+        request,
+        "lab/order_detail.html",
+        {"order": order, "results": order.panel_results(), "can_validate": can_validate},
+    )
+
+
+@role_required(User.Role.TECHNICIAN, User.Role.PATHOLOGIST)
+def validation_queue(request):
+    """Orders waiting for this user's validation step, oldest first, critical ones on top."""
+    orders = (
+        TestOrder.objects.filter(status=VALIDATES_FROM[request.user.role])
+        .select_related("patient", "tech_validated_by")
+        .prefetch_related("tests")
+        .order_by("created_at", "pk")
+    )
+    orders = list(orders)
+    for order in orders:
+        order.critical = order.has_critical()
+    # sorted() keeps the oldest-first order inside each group.
+    orders = sorted(orders, key=lambda order: not order.critical)
+    return render(request, "lab/validation_queue.html", {"orders": orders})
+
+
+@role_required(User.Role.TECHNICIAN, User.Role.PATHOLOGIST)
+@require_POST
+def order_validate(request, pk):
+    """The technician or pathologist validates this order's results."""
+    order = get_object_or_404(TestOrder.objects.select_related("patient"), pk=pk)
+    try:
+        validate_results(order, request.user)
+    except CannotValidate as error:
+        messages.error(request, str(error))
+        return redirect("order_detail", pk=pk)
+    if order.status == TestOrder.Status.VALIDATED:
+        messages.success(request, f"Order #{order.pk} validated. The results are now released.")
+    else:
+        messages.success(request, f"Order #{order.pk} validated. It now goes to the pathologist.")
+    return redirect("validation_queue")
 
 
 @role_required(User.Role.TECHNICIAN)
@@ -171,6 +221,19 @@ def result_upload(request):
                 patient=result.patient,
                 details=f"Order #{result.order_id}, {result.TEST_CODE}: {values}",
             )
+            # SXFT-120: critical values also get their own log entry.
+            criticals = result.critical_rows()
+            if criticals:
+                values = ", ".join(
+                    f"{analyte.test_id} {value} {analyte.units} ({FLAG_LABELS[flag].lower()})"
+                    for analyte, value, flag in criticals
+                )
+                log_event(
+                    request.user,
+                    "critical_result",
+                    patient=result.patient,
+                    details=f"Order #{result.order_id}, {result.TEST_CODE}: {values}",
+                )
         for where, reason in report.rejected:
             log_event(
                 request.user,

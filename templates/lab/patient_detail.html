@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load lab_results %}
 
 {% block title %}{{ patient }} | CLMS{% endblock %}
 
@@ -33,7 +34,7 @@
                         &middot; {{ order.get_source_display }}
                         &middot; {{ order.physician_name }}</span>
                 </div>
-                <span class="badge text-bg-{% if order.status == 'completed' %}success{% else %}warning{% endif %}">{{ order.get_status_display }}</span>
+                <span class="badge text-bg-{{ order.status|status_color }}">{{ order.get_status_display }}</span>
             </div>
             <div class="card-body">
                 <p class="small text-muted mb-2">
@@ -55,12 +56,12 @@
                             </thead>
                             <tbody>
                                 {% for analyte, value, flag in result.rows %}
-                                    <tr{% if flag %} class="table-warning"{% endif %}>
+                                    <tr class="{{ flag|flag_row_class }}">
                                         <td>{{ analyte.label }}</td>
                                         <td>{{ value }}</td>
                                         <td>{{ analyte.units }}</td>
                                         <td>{{ analyte.range_display }}</td>
-                                        <td>{% if flag == "L" %}Low{% elif flag == "H" %}High{% else %}Normal{% endif %}</td>
+                                        <td>{{ flag|flag_label }}</td>
                                         <td>{{ result.received_at|date:"M j, Y, g:i a" }}</td>
                                     </tr>
                                 {% endfor %}

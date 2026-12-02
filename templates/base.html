@@ -21,7 +21,11 @@
                     {% endif %}
                     {% if user.role == "technician" %}
                         <a class="nav-link text-white me-2" href="{% url 'result_upload' %}">Upload results</a>
+                        <a class="nav-link text-white me-2" href="{% url 'validation_queue' %}">Validate results</a>
                         <a class="nav-link text-white me-2" href="{% url 'report_index' %}">Reports</a>
+                    {% endif %}
+                    {% if user.role == "pathologist" %}
+                        <a class="nav-link text-white me-2" href="{% url 'validation_queue' %}">Validate results</a>
                     {% endif %}
                     {% if user.role == "lab_manager" %}
                         <a class="nav-link text-white me-2" href="{% url 'item_list' %}">Inventory</a>

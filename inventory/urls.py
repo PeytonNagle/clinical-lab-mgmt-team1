@@ -5,6 +5,7 @@ from . import reorder_views, views
 urlpatterns = [
     path("inventory/", views.item_list, name="item_list"),
     path("inventory/new/", views.item_create, name="item_create"),
+    path("inventory/alerts/email/", views.alerts_email, name="alerts_email"),
     path("inventory/<int:pk>/", views.item_detail, name="item_detail"),
     path("inventory/<int:pk>/edit/", views.item_update, name="item_update"),
     path("inventory/<int:pk>/remove/", views.item_remove, name="item_remove"),
