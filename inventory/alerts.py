@@ -7,6 +7,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import LabInfo
+from core.utils import log_event, notify_lab_managers
 
 from .models import Reorder, StockLot, SupplyItem
 
@@ -62,3 +63,52 @@ def inventory_alerts(today=None):
         "low_percent": low_stock_percent(),
         "warning_days": EXPIRY_WARNING_DAYS,
     }
+
+
+def alert_summary(today=None):
+    """The alerts as plain text for an email. Empty when there is nothing to report."""
+    alerts = inventory_alerts(today)
+    lines = []
+    if alerts["low_stock"]:
+        lines.append(f"Low stock (under {alerts['low_percent']}% of full stock):")
+        for item in alerts["low_stock"]:
+            line = f"- {item}: {item.on_hand} of {item.full_stock_quantity} {item.unit}"
+            if item.open_reorder:
+                line += f" (reordered {item.open_reorder.placed_at:%Y-%m-%d})"
+            lines.append(line)
+    if alerts["expiring"]:
+        if lines:
+            lines.append("")
+        lines.append(f"Expired or expiring within {alerts['warning_days']} days:")
+        for lot in alerts["expiring"]:
+            if lot.days_left < 0:
+                when = "expired"
+            elif lot.days_left == 0:
+                when = "expires today"
+            else:
+                when = f"{lot.days_left} day{'s' if lot.days_left != 1 else ''} left"
+            lines.append(
+                f"- {lot.item} lot {lot.lot_number}: {lot.quantity} {lot.item.unit}, "
+                f"expires {lot.expiry_date:%Y-%m-%d} ({when})"
+            )
+    return "\n".join(lines)
+
+
+def email_alert_summary(today=None, user=None):
+    """Email the alert summary to every lab manager (SXFT-121). Return how many were emailed.
+
+    Sends nothing when there are no alerts. A sent summary goes in the activity log.
+    """
+    summary = alert_summary(today)
+    if not summary:
+        return 0
+    body = summary + "\n\nOpen the Inventory page in CLMS to reorder.\n"
+    sent = notify_lab_managers("CLMS inventory alerts", body)
+    if sent:
+        alerts = inventory_alerts(today)
+        log_event(
+            user,
+            "alert_summary_emailed",
+            details=f"{len(alerts['low_stock'])} low stock, {len(alerts['expiring'])} expiring, to {sent} manager(s)",
+        )
+    return sent

@@ -1,7 +1,10 @@
 from datetime import timedelta
+from io import StringIO
 from unittest import mock
 
 from django.contrib.messages import get_messages
+from django.core import mail
+from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, IntegrityError, transaction, connection
 from django.test import TestCase
@@ -16,7 +19,7 @@ from lab.models import Sample
 from lab.tests import bmp_lines, cbc_lines, make_collected_order, make_order
 
 from .models import Reorder, StockLot, SupplyItem, TestSupply
-from .alerts import expiring_lots, low_stock_items
+from .alerts import alert_summary, email_alert_summary, expiring_lots, low_stock_items
 from .stock import on_hand, use_supplies, check_supplies
 
 TODAY = timezone.localdate()
@@ -785,3 +788,86 @@ class ReorderTests(TestCase):
         ):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class AlertSummaryEmailTests(TestCase):
+    """SXFT-121: email the lab managers a summary of the inventory alerts."""
+
+    def setUp(self):
+        self.manager = User.objects.create_user(
+            username="manager", email="manager@lab.test", role=User.Role.LAB_MANAGER, must_change_password=False
+        )
+        # Only the items made in each test should alert.
+        SupplyItem.objects.update(full_stock_quantity=None)
+
+    def test_summary_lists_low_stock_and_expiring_lots(self):
+        item = alert_item(full=100)
+        alert_lot(item, 5, days_left=10, lot_number="CUP-9")
+        alert_lot(alert_item(name="Gloves", full=100), 50, days_left=-2, lot_number="OLD-1")
+        summary = alert_summary()
+        self.assertIn("Low stock (under 20% of full stock):", summary)
+        self.assertIn("- Urine cup: 5 of 100 cups", summary)
+        self.assertIn("Urine cup lot CUP-9: 5 cups", summary)
+        self.assertIn("(10 days left)", summary)
+        self.assertIn("Gloves lot OLD-1: 50 cups", summary)
+        self.assertIn("(expired)", summary)
+
+    def test_summary_shows_open_reorder(self):
+        item = alert_item(full=100)
+        Reorder.objects.create(item=item, quantity=50, placed_by=self.manager)
+        self.assertIn("(reordered ", alert_summary())
+
+    def test_summary_is_empty_without_alerts(self):
+        alert_lot(alert_item(full=100), 100)
+        self.assertEqual(alert_summary(), "")
+
+    def test_email_goes_to_lab_managers_and_is_logged(self):
+        alert_lot(alert_item(full=100), 5)
+        sent = email_alert_summary(user=self.manager)
+        self.assertEqual(sent, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["manager@lab.test"])
+        self.assertEqual(mail.outbox[0].subject, "CLMS inventory alerts")
+        self.assertIn("Urine cup: 5 of 100 cups", mail.outbox[0].body)
+        entry = ActivityLog.objects.get(action="alert_summary_emailed")
+        self.assertEqual(entry.user, self.manager)
+        self.assertEqual(entry.details, "1 low stock, 0 expiring, to 1 manager(s)")
+
+    def test_nothing_sent_without_alerts(self):
+        self.assertEqual(email_alert_summary(), 0)
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(ActivityLog.objects.filter(action="alert_summary_emailed").exists())
+
+    def test_nothing_logged_when_no_manager_has_an_email(self):
+        User.objects.filter(pk=self.manager.pk).update(email="")
+        alert_lot(alert_item(full=100), 5)
+        self.assertEqual(email_alert_summary(), 0)
+        self.assertFalse(ActivityLog.objects.filter(action="alert_summary_emailed").exists())
+
+    def test_command_sends_the_summary(self):
+        alert_lot(alert_item(full=100), 5)
+        out = StringIO()
+        call_command("email_inventory_alerts", stdout=out)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("emailed to 1 lab manager(s)", out.getvalue())
+
+    def test_command_says_when_there_is_nothing_to_send(self):
+        out = StringIO()
+        call_command("email_inventory_alerts", stdout=out)
+        self.assertEqual(mail.outbox, [])
+        self.assertIn("No inventory alerts", out.getvalue())
+
+    def test_manager_button_sends_the_summary(self):
+        alert_lot(alert_item(full=100), 5)
+        self.client.force_login(self.manager)
+        self.assertContains(self.client.get(reverse("item_list")), "Email alert summary")
+        response = self.client.post(reverse("alerts_email"))
+        self.assertRedirects(response, reverse("item_list"))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_button_is_manager_only_and_post_only(self):
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.get(reverse("alerts_email")).status_code, 405)
+        self.client.force_login(alert_user("tech", role=User.Role.TECHNICIAN))
+        self.assertEqual(self.client.post(reverse("alerts_email")).status_code, 403)
+        self.assertEqual(mail.outbox, [])

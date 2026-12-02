@@ -4,11 +4,13 @@ from django.db.models import Count, Min, Q, Sum
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from core.decorators import role_required
 from core.models import User
 from core.utils import log_event
 
+from .alerts import email_alert_summary
 from .forms import ReceiveLotForm, StockLotForm, SupplyItemForm, SupplyItemRemoveForm, UseStockForm
 from .models import StockLot, StockMovement, SupplyItem
 from .stock import on_hand, record_movement
@@ -29,6 +31,18 @@ def item_list(request):
         next_expiry=Min("lots__expiry_date", filter=usable),
     )
     return render(request, "inventory/item_list.html", {"items": items})
+
+
+@manager_only
+@require_POST
+def alerts_email(request):
+    """Email the alert summary to every lab manager now (SXFT-121)."""
+    sent = email_alert_summary(user=request.user)
+    if sent:
+        messages.success(request, f"Alert summary emailed to {sent} lab manager(s).")
+    else:
+        messages.info(request, "No email sent: there are no alerts, or no lab manager has an email address.")
+    return redirect("item_list")
 
 
 @manager_only
