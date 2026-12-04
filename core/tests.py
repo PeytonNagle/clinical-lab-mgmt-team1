@@ -39,9 +39,9 @@ class SeedCommandTests(TestCase):
         call_command("seed", stdout=StringIO())
         call_command("seed", stdout=StringIO())
 
-        seeded = ["manager1", "collector1", "tech1", "pathologist1", "cashier1"]
-        self.assertEqual(User.objects.filter(username__in=seeded).count(), 5)
-        self.assertEqual(User.objects.count(), 5)
+        seeded = ["manager1", "collector1", "tech1", "pathologist1", "cashier1", "patient1", "provider1"]
+        self.assertEqual(User.objects.filter(username__in=seeded).count(), 7)
+        self.assertEqual(User.objects.count(), 7)
         self.assertEqual(Patient.objects.count(), 10)
 
     def test_seed_puts_orders_at_each_validation_step(self):
@@ -98,10 +98,11 @@ class HomeRedirectTests(TestCase):
                 response = self.client.get("/", follow=True)
                 self.assertContains(response, f"{role.label} home")
 
-    def test_patient_is_refused(self):
-        self.client.force_login(User.objects.create_user(username="pat", role=User.Role.PATIENT, must_change_password=False))
-        response = self.client.get("/")
-        self.assertEqual(response.status_code, 403)
+    def test_patient_and_provider_go_to_the_portal(self):
+        for role in (User.Role.PATIENT, User.Role.HEALTHCARE_PROVIDER):
+            with self.subTest(role=role):
+                self.client.force_login(User.objects.create_user(username=role, role=role, must_change_password=False))
+                self.assertRedirects(self.client.get("/"), reverse("portal"))
 
 
 class StaffLoginTests(TestCase):
@@ -683,12 +684,11 @@ class AccessDeniedTests(TestCase):
         self.login_as(User.Role.TECHNICIAN)
         self.assert_denied(self.client.get(reverse("register_staff")), User.Role.TECHNICIAN)
 
-    def test_patient_gets_log_out_instead_of_back_to_home(self):
+    def test_patient_on_a_staff_page_can_go_back_to_their_portal(self):
         self.login_as(User.Role.PATIENT)
-        response = self.client.get("/")
+        response = self.client.get(reverse("patient_list"))
         self.assert_denied(response, User.Role.PATIENT)
-        self.assertContains(response, "Log out", status_code=403)
-        self.assertNotContains(response, "Back to home", status_code=403)
+        self.assertContains(response, f'href="{reverse("home")}"', status_code=403)
 
     def test_each_restricted_url_allows_only_its_roles(self):
         R = User.Role

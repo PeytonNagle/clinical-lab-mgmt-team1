@@ -42,11 +42,14 @@ Every account uses the password `TestPass123!`.
 | `tech1`        | Technician         | Upload results, then **Validate results**                       |
 | `pathologist1` | Pathologist        | **Validate results** after the technician                       |
 | `cashier1`     | Cashier            | Check out an order and print the receipt                        |
+| `patient1`     | Patient (sign in on the **Patient** tab) | Their own validated results. Linked to the patient on the seeded Validated order |
+| `provider1`    | Healthcare provider (**Healthcare provider** tab) | Validated results for orders with their license ID (the seeded Validated order's physician) |
 
 - To add users in `/admin/`, first make `manager1` a superuser (one time; survives re-seeding):
   `python manage.py shell -c "from core.models import User; User.objects.filter(username='manager1').update(is_superuser=True)"`
 - Seeded users skip the first-login password change. To test it, add a new user in `/admin/`.
-- No patient or provider users are seeded yet. Add one in `/admin/` if you need one.
+- To give any patient a login, open the patient as `manager1` and click **Create portal login**. It shows a temporary password once.
+- A provider sees orders whose physician license ID matches the **License ID** on their account. Set it in `/admin/` when you add a provider.
 
 ### Set up a new lab
 
@@ -122,7 +125,9 @@ Every page requires login except the login page.
 | ------------------ | -------------------------------------------------------------------- |
 | `/`                | Sends you to your role's home page (logged out: to login)            |
 | `/home/<role>/`    | Placeholder home page per staff role, e.g. `/home/technician/`       |
-| `/accounts/login/` | Login, with Staff / Patient / Healthcare provider tabs (Staff only for now) |
+| `/accounts/login/` | Login, with Staff / Patient / Healthcare provider tabs. Each tab signs in only its own role |
+| `/portal/`         | Patient and provider home: only their own validated results, with flags (patient, healthcare provider) |
+| `/patients/<id>/portal-login/` | Create a patient's portal login (lab manager, POST from the patient page) |
 | `/accounts/logout/` | Logout (POST only, via the navbar button)                           |
 | `/accounts/password/set/` | First login: replace the temporary password (forced until done) |
 | `/accounts/password/change/` | Change password, from the navbar                             |

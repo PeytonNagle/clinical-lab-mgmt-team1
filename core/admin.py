@@ -7,11 +7,11 @@ from .models import ActivityLog, User, LabInfo
 class UserAdmin(BaseUserAdmin):
     # Edit page: Django's default sections plus our custom fields.
     fieldsets = BaseUserAdmin.fieldsets + (
-        ("Lab role", {"fields": ("role", "must_change_password")}),
+        ("Lab role", {"fields": ("role", "must_change_password", "license_id")}),
     )
     # Add-user page: Django's default fields (username, passwords) plus role.
     add_fieldsets = BaseUserAdmin.add_fieldsets + (
-        ("Lab role", {"fields": ("role",)}),
+        ("Lab role", {"fields": ("role", "license_id")}),
     )
     list_display = ("username", "first_name", "last_name", "role", "is_active")
     list_filter = ("role", "is_active")

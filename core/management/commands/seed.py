@@ -154,6 +154,45 @@ def seed_results():
     return created
 
 
+def seed_portal_users():
+    """One patient login and one provider login for the portal (SXFT-126), tied to a validated order.
+
+    patient1 is linked to the patient of the seeded Validated order, and provider1 gets that order's
+    physician license, so both see a result straight away. Safe to re-run: existing links are kept.
+    """
+    order = TestOrder.objects.filter(status=TestOrder.Status.VALIDATED).order_by("pk").first()
+    if order is None:
+        return 0
+    created = 0
+
+    patient = Patient.objects.filter(user__username="patient1").first() or order.patient
+    patient_user, new = User.objects.update_or_create(
+        username="patient1",
+        defaults={"role": User.Role.PATIENT, "first_name": patient.first_name, "last_name": patient.last_name,
+                  "email": "patient1@example.com", "must_change_password": False},
+    )
+    created += new
+    if patient.user_id != patient_user.pk:
+        patient.user = patient_user
+        patient.save(update_fields=["user"])
+
+    provider = User.objects.filter(username="provider1").first()
+    license_id = provider.license_id if provider and provider.license_id else order.physician_license_id
+    name = next((n for n, lic, _ in PHYSICIANS if lic == license_id), order.physician_name)
+    first_name, _, last_name = name.removeprefix("Dr. ").partition(" ")
+    provider_user, new = User.objects.update_or_create(
+        username="provider1",
+        defaults={"role": User.Role.HEALTHCARE_PROVIDER, "first_name": first_name, "last_name": last_name,
+                  "email": "provider1@example.com", "license_id": license_id, "must_change_password": False},
+    )
+    created += new
+
+    for user in (patient_user, provider_user):
+        user.set_password(SEED_PASSWORD)
+        user.save(update_fields=["password"])
+    return created
+
+
 # Fake deliveries: (supply item name, lot number, quantity, days until expiry).
 # One lot is already expired and one item is out of stock, so the inventory pages show both cases.
 STOCK_LOTS = [
@@ -187,7 +226,7 @@ def seed_stock():
 
 
 class Command(BaseCommand):
-    help = "Load FAKE seed data (staff users, patients, orders and stock) for local testing only."
+    help = "Load FAKE seed data (staff users, portal logins, patients, orders and stock) for local testing only."
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -219,10 +258,12 @@ class Command(BaseCommand):
 
         orders_created = seed_orders()
         results_created = seed_results()
+        portal_users_created = seed_portal_users()
         lots_created = seed_stock()
 
         self.stdout.write(self.style.SUCCESS(
             f"Seed complete: {len(STAFF_USERS)} users, {len(PATIENTS)} patients "
             f"({users_created} users, {patients_created} patients, {orders_created} orders, "
-            f"{results_created} orders with results and {lots_created} stock lots newly created)"
+            f"{results_created} orders with results, {portal_users_created} portal logins and "
+            f"{lots_created} stock lots newly created)"
         ))

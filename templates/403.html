@@ -8,14 +8,7 @@
     <div class="text-center py-5">
         <h1 class="h3">You don't have access to this</h1>
         <p class="text-body-secondary">You're logged in as a {{ user.get_role_display }}.</p>
-        {% if user.role == "patient" or user.role == "healthcare_provider" %}
-            {# Their home page is not open yet either, so "Back to home" would land here again. #}
-            <form method="post" action="{% url 'logout' %}" class="m-0">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-primary">Log out</button>
-            </form>
-        {% else %}
-            <a class="btn btn-primary" href="{% url 'home' %}">Back to home</a>
-        {% endif %}
+        {# Home sends patients and providers to the portal (SXFT-29), so every role can go back. #}
+        <a class="btn btn-primary" href="{% url 'home' %}">Back to home</a>
     </div>
 {% endblock %}

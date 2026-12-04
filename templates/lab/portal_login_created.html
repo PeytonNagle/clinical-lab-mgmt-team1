@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Portal login created | CLMS{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-sm-10 col-md-7 col-lg-5">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 mb-3">Portal login created for {{ patient }}</h1>
+                <dl class="row mb-3">
+                    <dt class="col-5">Username</dt><dd class="col-7"><code>{{ new_user.username }}</code></dd>
+                    <dt class="col-5">Temporary password</dt><dd class="col-7"><code>{{ temporary_password }}</code></dd>
+                </dl>
+                <p class="text-muted">
+                    Give these to the patient now: the password won't be shown again.
+                    They sign in on the Patient tab and must choose a new password the first time.
+                </p>
+                <a class="btn btn-primary" href="{% url 'patient_detail' patient.pk %}">Back to {{ patient }}</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

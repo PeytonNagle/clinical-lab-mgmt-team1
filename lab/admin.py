@@ -15,6 +15,8 @@ class PatientAdmin(admin.ModelAdmin):
     )
     list_filter = ("is_active", "gender")
     search_fields = ("first_name", "last_name", "phone", "insurance_policy_number")
+    # The patient's portal login (SXFT-126). A search box instead of a list of every user.
+    raw_id_fields = ("user",)
 
 
 @admin.register(TestType)

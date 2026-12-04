@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import portal_views, views
 
 urlpatterns = [
     path("patients/", views.patient_list, name="patient_list"),
@@ -20,4 +20,6 @@ urlpatterns = [
     path("lab/collect/", views.collector_dashboard, name="collector_dashboard"),
     path("lab/collect/<int:order_id>/", views.collect_sample, name="collect_sample"),
     path("lab/collect/samples/<int:pk>/supplies/", views.supply_check, name="supply_check"),
+    path("portal/", portal_views.portal, name="portal"),
+    path("patients/<int:pk>/portal-login/", portal_views.create_portal_login, name="create_portal_login"),
 ]

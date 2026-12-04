@@ -13,15 +13,16 @@ from django.views.decorators.http import require_POST
 
 from .decorators import role_required
 from .forms import FirstPasswordForm, LabInfoForm, RegistrationForm
-from .models import STAFF_ROLES, LabInfo, User
+from .models import PORTAL_ROLES, STAFF_ROLES, LabInfo, User
 from .utils import log_event
 import secrets
 
 def home(request):
     """Send each user to their role's home page."""
     role = request.user.role
+    if role in PORTAL_ROLES:
+        return redirect("portal")
     if role not in STAFF_ROLES:
-        # Patient and provider login comes with SXFT-29. Until then, the standard 403 page (SXFT-93).
         raise PermissionDenied
     # Placeholder home pages. When a story builds a role's real home page, redirect to it here instead.
     return redirect("role_home", role=role)
