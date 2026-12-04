@@ -7,6 +7,7 @@ A picture of the same model is in [`docs/diagrams/data-model.drawio.png`](docs/d
 erDiagram
     %% core
     User |o--o{ ActivityLog : "performs"
+    User |o--o| Patient : "portal login"
     Patient |o--o{ ActivityLog : "about"
 
     %% lab
@@ -39,6 +40,7 @@ erDiagram
         string email
         string role "lab_manager, specimen_collector, technician, pathologist, cashier, patient, healthcare_provider"
         bool must_change_password "true until first password change"
+        string license_id "providers only: matches TestOrder.physician_license_id"
         bool is_staff "can open /admin/"
         bool is_superuser
         bool is_active
@@ -75,6 +77,7 @@ erDiagram
         string insurance_provider
         string insurance_policy_number
         bool is_active "false once removed (soft delete)"
+        int user_id FK "optional: the patient's portal login, unique"
     }
 
     TestType {
@@ -175,7 +178,7 @@ erDiagram
 
 - **Apps:** `User`, `ActivityLog` and `LabInfo` are in `core`. `Patient`, `TestType`, `TestOrder`, `Sample` and the three result models are in `lab`. `SupplyItem`, `StockLot` and `TestSupply` are in `inventory`.
 - **Django's own tables** are left out: `Group`, `Permission`, `ContentType`, `LogEntry` (admin log), `Session` and `django_migrations`. The app controls access with `User.role` (`core/decorators.py`), not groups or permissions.
-- **No link between `User` and `Patient`.** `User.role = patient` is for a future patient login (SXFT-29). Patient records created by staff are not accounts.
+- **Portal logins (SXFT-29):** a patient record can be linked to one `User` with role `patient` (`Patient.user`); most patients have none. A `healthcare_provider` user is matched to orders by `license_id`, since physicians are stored on each order, not as their own table. The portal shows only `validated` orders.
 - **Result models** share their fields through the abstract `PanelResult` base, which has no table of its own. Each order has at most one result per panel. Normal ranges and critical limits are in code (`ANALYTES`), not in the database.
 - **Order status:** `pending` until every test has a result, then `completed`. The technician validates (`tech_validated`), then the pathologist (`validated`). Only `validated` results are released.
 - **`TestOrder.tests`** is many-to-many, stored in the hidden join table `lab_testorder_tests`. `TestType` and `TestSupply` rows are seeded by migrations.

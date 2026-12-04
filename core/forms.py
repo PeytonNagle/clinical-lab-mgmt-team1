@@ -6,12 +6,24 @@ from .models import STAFF_ROLES, User, LabInfo
 
 
 class StaffLoginForm(AuthenticationForm):
+    """One login tab. Each tab lets in only its own roles, so a patient can't use the staff tab."""
+
+    allowed_roles = STAFF_ROLES
+
     def confirm_login_allowed(self, user):
         super().confirm_login_allowed(user)
-        if user.role not in STAFF_ROLES:
+        if user.role not in self.allowed_roles:
             raise forms.ValidationError(
                 f"{user.get_role_display()} accounts can't sign in here.", code="wrong_portal"
             )
+
+
+class PatientLoginForm(StaffLoginForm):
+    allowed_roles = {User.Role.PATIENT}
+
+
+class ProviderLoginForm(StaffLoginForm):
+    allowed_roles = {User.Role.HEALTHCARE_PROVIDER}
 
 # Extended from Django's SetPasswordForm to enforce first-time password change
 class FirstPasswordForm(SetPasswordForm):

@@ -23,14 +23,22 @@ class User(AbstractUser):
     # True until the user sets their own password (e.g. after an admin creates the account).
     must_change_password = models.BooleanField(default=True)
 
+    # Healthcare providers only: their license or NPI number. The portal shows the validated orders
+    # whose physician_license_id matches it (SXFT-127). Cleaned in save() the way orders clean theirs.
+    license_id = models.CharField(max_length=50, blank=True)
+
     # Extra fields `createsuperuser` will prompt for (username and password are always asked).
     REQUIRED_FIELDS = ["email", "role"]
 
     def __str__(self):
         return f"{self.username} ({self.get_role_display()})"
 
+    def save(self, *args, **kwargs):
+        self.license_id = self.license_id.strip().upper()
+        super().save(*args, **kwargs)
 
-# Roles that sign in through the staff login. Patient and provider login comes with SXFT-29.
+
+# Roles that sign in through the staff login.
 STAFF_ROLES = {
     User.Role.LAB_MANAGER,
     User.Role.SPECIMEN_COLLECTOR,
@@ -38,6 +46,9 @@ STAFF_ROLES = {
     User.Role.PATHOLOGIST,
     User.Role.CASHIER,
 }
+
+# Roles that sign in through the patient and provider tabs and only see the results portal (SXFT-29).
+PORTAL_ROLES = {User.Role.PATIENT, User.Role.HEALTHCARE_PROVIDER}
 
 
 class ActivityLog(models.Model):

@@ -52,6 +52,15 @@ class Patient(models.Model):
     # so their history (orders, results, bills) is kept.
     is_active = models.BooleanField(default=True)
 
+    # The patient's own portal login, if they have one (SXFT-126). SET_NULL keeps the record if the account goes.
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="patient_record",
+    )
+
     class Meta:
         # Default sort order for queries and the admin list.
         ordering = ["last_name", "first_name"]

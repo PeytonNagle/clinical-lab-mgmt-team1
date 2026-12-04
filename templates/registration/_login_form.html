@@ -1,0 +1,27 @@
+{# One login tab. `tab` names it; only the tab that was submitted shows the form's errors and typed username. #}
+<h1 class="h4 mb-4">{{ title }}</h1>
+
+{% if tab == active_tab %}
+    {% for error in form.non_field_errors %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+    {% endfor %}
+{% endif %}
+
+<form method="post" action="{{ action }}">
+    {% csrf_token %}
+    {% if tab == active_tab %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+    <div class="mb-3">
+        <label class="form-label" for="{{ tab }}-username">Username</label>
+        <input class="form-control" type="text" name="{{ form.username.html_name }}" id="{{ tab }}-username"
+               value="{% if tab == active_tab %}{{ form.username.value|default:'' }}{% endif %}"
+               autocomplete="username" {% if tab == active_tab %}autofocus{% endif %} required>
+    </div>
+    <div class="mb-4">
+        <label class="form-label" for="{{ tab }}-password">Password</label>
+        <input class="form-control" type="password" name="{{ form.password.html_name }}" id="{{ tab }}-password"
+               autocomplete="current-password" required>
+    </div>
+
+    <button type="submit" class="btn btn-primary w-100">Sign in</button>
+</form>

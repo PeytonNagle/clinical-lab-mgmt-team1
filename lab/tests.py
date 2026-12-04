@@ -2186,3 +2186,211 @@ class CriticalValueTests(TestCase):
         self.client.force_login(make_user(User.Role.TECHNICIAN))
         response = self.client.get(reverse("patient_detail", args=[order.patient.pk]))
         self.assertContains(response, "Critical low")
+
+
+class PortalTests(TestCase):
+    """SXFT-127 N2: patients and providers see only their own validated results."""
+
+    def setUp(self):
+        self.patient = make_patient(first_name="Alex", last_name="Rivera")
+        self.patient.save()
+        self.patient_user = User.objects.create_user(
+            username="patient1", role=User.Role.PATIENT, must_change_password=False
+        )
+        self.patient.user = self.patient_user
+        self.patient.save()
+        self.provider = User.objects.create_user(
+            username="provider1", role=User.Role.HEALTHCARE_PROVIDER, license_id=" az-12345 ",
+            must_change_password=False,
+        )
+
+    def order_at(self, status, patient=None, license_id="AZ-12345", glucose="92"):
+        """A BMP order with a result, moved to `status`."""
+        order = make_order(["BMP"], patient=patient or self.patient)
+        BMPResult.objects.create(
+            order=order, performed_by=order.entered_by, measured_at=timezone.now(),
+            glucose=Decimal(glucose), sodium=Decimal("140"), potassium=Decimal("4.1"),
+        )
+        fields = {"status": status, "physician_license_id": license_id.upper()}
+        if status == TestOrder.Status.VALIDATED:
+            fields["validated_at"] = timezone.now()
+        TestOrder.objects.filter(pk=order.pk).update(**fields)
+        return order
+
+    def portal_orders(self, user):
+        self.client.force_login(user)
+        response = self.client.get(reverse("portal"))
+        self.assertEqual(response.status_code, 200)
+        return [order.pk for order in response.context["orders"]]
+
+    def test_provider_license_id_is_cleaned_like_orders(self):
+        self.assertEqual(self.provider.license_id, "AZ-12345")
+
+    def test_patient_sees_only_validated_orders(self):
+        validated = self.order_at(TestOrder.Status.VALIDATED)
+        for status in (TestOrder.Status.PENDING, TestOrder.Status.COMPLETED, TestOrder.Status.TECH_VALIDATED):
+            self.order_at(status)
+        self.assertEqual(self.portal_orders(self.patient_user), [validated.pk])
+
+    def test_patient_never_sees_another_patients_results(self):
+        other = make_patient(first_name="Sam", last_name="Other")
+        other.save()
+        self.order_at(TestOrder.Status.VALIDATED, patient=other)
+        self.assertEqual(self.portal_orders(self.patient_user), [])
+
+    def test_provider_sees_validated_orders_with_their_license_only(self):
+        mine = self.order_at(TestOrder.Status.VALIDATED)
+        other_patient = make_patient(first_name="Sam", last_name="Other")
+        other_patient.save()
+        mine_other_patient = self.order_at(TestOrder.Status.VALIDATED, patient=other_patient)
+        self.order_at(TestOrder.Status.VALIDATED, license_id="AZ-99999")
+        self.order_at(TestOrder.Status.TECH_VALIDATED)
+        self.assertCountEqual(self.portal_orders(self.provider), [mine.pk, mine_other_patient.pk])
+
+    def test_page_shows_values_flags_and_critical(self):
+        self.order_at(TestOrder.Status.VALIDATED, glucose="30")
+        self.client.force_login(self.patient_user)
+        response = self.client.get(reverse("portal"))
+        for text in ("My results", "Glucose", "30.00", "mg/dL", "Critical value", "Validated"):
+            with self.subTest(text=text):
+                self.assertContains(response, text)
+
+    def test_provider_page_names_the_patient(self):
+        self.order_at(TestOrder.Status.VALIDATED)
+        self.client.force_login(self.provider)
+        response = self.client.get(reverse("portal"))
+        self.assertContains(response, "Results for my patients")
+        self.assertContains(response, "Rivera, Alex")
+
+    def test_unlinked_accounts_see_a_message_not_an_error(self):
+        lonely_patient = User.objects.create_user(username="p2", role=User.Role.PATIENT, must_change_password=False)
+        no_license = User.objects.create_user(username="d2", role=User.Role.HEALTHCARE_PROVIDER, must_change_password=False)
+        self.order_at(TestOrder.Status.VALIDATED, license_id="")
+        for user, message in ((lonely_patient, "isn't linked to a patient record"), (no_license, "no license ID")):
+            with self.subTest(user=user.username):
+                self.assertEqual(self.portal_orders(user), [])
+                self.assertContains(self.client.get(reverse("portal")), message)
+
+    def test_staff_cannot_open_the_portal(self):
+        for role in STAFF_ROLES:
+            with self.subTest(role=role):
+                self.client.force_login(User.objects.create_user(username=f"s-{role}", role=role, must_change_password=False))
+                self.assertEqual(self.client.get(reverse("portal")).status_code, 403)
+
+    def test_portal_users_cannot_open_staff_pages(self):
+        order = self.order_at(TestOrder.Status.VALIDATED)
+        for user in (self.patient_user, self.provider):
+            self.client.force_login(user)
+            for url in (reverse("patient_list"), reverse("order_detail", args=[order.pk]),
+                        reverse("patient_detail", args=[self.patient.pk])):
+                with self.subTest(user=user.username, url=url):
+                    self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_navbar_shows_only_the_portal_link(self):
+        self.client.force_login(self.patient_user)
+        response = self.client.get(reverse("portal"))
+        self.assertContains(response, f'href="{reverse("portal")}"')
+        self.assertNotContains(response, f'href="{reverse("patient_list")}"')
+        self.assertNotContains(response, f'href="{reverse("order_list")}"')
+
+
+class PortalLoginTests(TestCase):
+    """SXFT-126 N1: the patient and provider tabs sign in only their own role."""
+
+    def setUp(self):
+        for username, role in (("pat", User.Role.PATIENT), ("doc", User.Role.HEALTHCARE_PROVIDER),
+                               ("tech", User.Role.TECHNICIAN)):
+            User.objects.create_user(username=username, password="s3cret-pass", role=role, must_change_password=False)
+
+    def login(self, url_name, username):
+        return self.client.post(reverse(url_name), {"username": username, "password": "s3cret-pass"}, follow=True)
+
+    def test_patient_tab_signs_a_patient_into_the_portal(self):
+        response = self.login("patient_login", "pat")
+        self.assertRedirects(response, reverse("portal"))
+
+    def test_provider_tab_signs_a_provider_into_the_portal(self):
+        response = self.login("provider_login", "doc")
+        self.assertRedirects(response, reverse("portal"))
+
+    def test_each_tab_refuses_other_roles(self):
+        for url_name, username in (("patient_login", "doc"), ("patient_login", "tech"),
+                                   ("provider_login", "pat"), ("login", "doc")):
+            with self.subTest(url_name=url_name, username=username):
+                response = self.login(url_name, username)
+                self.assertFalse(response.context["user"].is_authenticated)
+                self.assertContains(response, "accounts can&#x27;t sign in here.")
+
+    def test_a_failed_patient_login_reopens_the_patient_tab(self):
+        response = self.client.post(reverse("patient_login"), {"username": "pat", "password": "wrong"})
+        self.assertEqual(response.context["active_tab"], "patient")
+        self.assertContains(response, 'id="patient-pane" role="tabpanel"')
+        self.assertContains(response, 'class="tab-pane fade show active" id="patient-pane"')
+
+    def test_login_page_has_three_working_forms(self):
+        response = self.client.get(reverse("login"))
+        for url_name in ("login", "patient_login", "provider_login"):
+            with self.subTest(url_name=url_name):
+                self.assertContains(response, f'action="{reverse(url_name)}"')
+        self.assertContains(response, 'class="tab-pane fade show active" id="staff-pane"')
+
+
+class CreatePortalLoginTests(TestCase):
+    """SXFT-126 N1: the lab manager gives a patient a portal login from the patient page."""
+
+    def setUp(self):
+        self.manager = User.objects.create_user(username="boss", role=User.Role.LAB_MANAGER, must_change_password=False)
+        self.client.force_login(self.manager)
+        self.patient = make_patient(first_name="Jane", last_name="Doe", email="jane@example.com")
+        self.patient.save()
+        self.url = reverse("create_portal_login", args=[self.patient.pk])
+
+    def test_creates_a_linked_login_with_a_temporary_password(self):
+        response = self.client.post(self.url)
+        self.patient.refresh_from_db()
+        user = self.patient.user
+        self.assertEqual((user.username, user.role, user.email), ("jdoe", User.Role.PATIENT, "jane@example.com"))
+        self.assertTrue(user.must_change_password)
+        password = response.context["temporary_password"]
+        self.assertContains(response, password)
+        self.assertTrue(user.check_password(password))
+        entry = ActivityLog.objects.get(action="portal_login_created")
+        self.assertEqual((entry.user, entry.patient, entry.details), (self.manager, self.patient, "Username jdoe"))
+
+    def test_username_gets_a_number_when_taken(self):
+        User.objects.create_user(username="jdoe", role=User.Role.CASHIER)
+        self.client.post(self.url)
+        self.patient.refresh_from_db()
+        self.assertEqual(self.patient.user.username, "jdoe2")
+
+    def test_a_patient_gets_only_one_login(self):
+        self.client.post(self.url)
+        response = self.client.post(self.url)
+        self.assertRedirects(response, reverse("patient_detail", args=[self.patient.pk]))
+        self.assertEqual(User.objects.filter(role=User.Role.PATIENT).count(), 1)
+
+    def test_new_login_must_change_password_then_lands_on_the_portal(self):
+        response = self.client.post(self.url)
+        password = response.context["temporary_password"]
+        self.client.logout()
+        self.client.post(reverse("patient_login"), {"username": "jdoe", "password": password})
+        response = self.client.post(reverse("set_password"), {
+            "old_password": password, "new_password1": "Brand-new-pass-42", "new_password2": "Brand-new-pass-42",
+        }, follow=True)
+        self.assertRedirects(response, reverse("portal"))
+
+    def test_patient_page_shows_the_button_to_the_manager_only(self):
+        detail = reverse("patient_detail", args=[self.patient.pk])
+        self.assertContains(self.client.get(detail), self.url)
+        self.client.force_login(User.objects.create_user(username="c", role=User.Role.CASHIER, must_change_password=False))
+        self.assertNotContains(self.client.get(detail), self.url)
+
+    def test_only_the_lab_manager_can_create_one(self):
+        self.client.force_login(User.objects.create_user(username="c", role=User.Role.CASHIER, must_change_password=False))
+        self.assertEqual(self.client.post(self.url).status_code, 403)
+        self.patient.refresh_from_db()
+        self.assertIsNone(self.patient.user)
+
+    def test_removed_patients_get_no_login(self):
+        self.patient.deactivate()
+        self.assertEqual(self.client.post(self.url).status_code, 404)
